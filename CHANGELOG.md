@@ -2,6 +2,24 @@
 
 The changes of each release of the Harness, newest first. Settings > Updates shows the release that runs.
 
+## 0.12.1 - 2026-12-26
+
+The phone has the look of the window on the PC, and files of another PC open on the PC where you sit. Update each PC to this version. The phone app has a new version too, and it offers it at its next start.
+
+### Changed
+
+- The phone follows the look of the PC on each screen. The corners are nearly square, and the thing that is chosen or active has the bright outline with its glow in place of a dark orange fill. The Projects, the cards, the tiles, and the Prompt box have their frames, and your Prompts and the replies have their bars at the side. The Session list has the folder icons, the labels, and the numbers of the Sidebar.
+- The Session list on the phone shows more Sessions at one time. A Session takes one line, and a second line shows only when it says something, such as "Needs you" or the worktree.
+- A file of another PC opens on the PC where you sit. A click on a link shows the text of the file. Open, "Open in", and "Show in Explorer" go through the shared folder of that PC, so your program works on the real file. When that PC does not share the folder, you get a read-only copy, and a notice says so. Before, the menu said only "Opens only on" that PC.
+- With the share Control, a window of another PC shows each file that a reply names, also outside your Projects, such as a note in the Claude folder. A place where keys can be stays closed, and the window says why.
+- "Show in Explorer" works for a Project and a folder of another PC.
+
+### Fixed
+
+- A picture or a file at a network path of another PC opens at once when this PC has a drive for that folder. Before, the first sign-in by name could take longer than the limit, and then nothing opened for a minute.
+- "Remove worktree" also takes away a folder with a file path of more than 260 characters.
+- The two buttons of the Project filter are off when nothing matches.
+
 ## 0.12.0 - 2026-12-25
 
 A long pass through each page and each control: on a large screen, on a laptop, and most of all on the phone. Each scenario was run, and several hundred faults are fixed. Update each PC to this version. The phone app has a new version too, and it offers it at its next start. This list names what you notice.

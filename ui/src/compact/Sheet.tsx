@@ -241,7 +241,7 @@ export function SheetRow({ icon, label, detail, value, checked, toggle = false, 
           <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
           {second !== undefined && second !== null && <span className="min-w-0 text-sm [overflow-wrap:anywhere] text-faint">{typeof second === 'string' ? <PathText text={second} /> : second}</span>}
         </span>
-        {value !== undefined && value !== null && <span className="max-w-[55%] min-w-0 truncate text-sm text-faint">{value}</span>}
+        {value !== undefined && value !== null && <span className="max-w-[55%] min-w-0 truncate font-mono text-xs text-faint">{value}</span>}
         {toggle ? <span aria-hidden="true" data-on={checked === true || undefined} className="switch-mark" /> : checked === true && <Icon name="check" className="size-4.5 flex-none text-acc" />}
         {children !== undefined && <Icon name="right" className="size-4 flex-none text-faint" />}
       </button>

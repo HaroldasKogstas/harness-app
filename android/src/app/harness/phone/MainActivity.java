@@ -100,15 +100,14 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final int BG = 0xFF0F0F0F;
-    private static final int GLASS = 0xFF151515;
     private static final int RAISED = 0xFF1B1B1B;
     private static final int LINE = 0xFF2C2C2C;
     private static final int TEXT = 0xFFEBEBE8;
     private static final int MUTED = 0xFFA3A39E;
     private static final int ACC = 0xFFF5733B;
     private static final int RED = 0xFFE6554F;
-    private static final int HEAT = 0xFFE3343C;
     private static final int ON_GRAD = 0xFF1D130C;
+    private static final int CORNER = 3;
     private static final long LOCK_AFTER = 5 * 60 * 1000;
     private static final long REENTER_GAP = 30 * 1000;
     private static final long SAME_SCREEN = 12 * 60 * 60 * 1000;
@@ -1382,13 +1381,9 @@ public class MainActivity extends Activity {
         };
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(24), dp(40), dp(24), dp(32));
-        TextView logo = text("H", 26, ACC, true);
+        TextView logo = text("H", 26, ON_GRAD, true);
         logo.setGravity(Gravity.CENTER);
-        GradientDrawable box = new GradientDrawable();
-        box.setColor(GLASS);
-        box.setStroke(dp(2), HEAT);
-        box.setCornerRadius(dp(12));
-        logo.setBackground(box);
+        logo.setBackground(gradient());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(56), dp(56));
         lp.bottomMargin = dp(16);
         col.addView(logo, lp);
@@ -1410,13 +1405,21 @@ public class MainActivity extends Activity {
     private void paint(Button b, boolean primary) {
         b.setTextColor(primary ? ON_GRAD : TEXT);
         b.setTypeface(primary ? Typeface.DEFAULT_BOLD : Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        GradientDrawable d = primary ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] {RED, ACC}) : new GradientDrawable();
-        if (!primary) {
-            d.setColor(RAISED);
-            d.setStroke(dp(1), LINE);
-        }
-        d.setCornerRadius(dp(8));
-        b.setBackground(d);
+        b.setBackground(primary ? gradient() : framed(RAISED));
+    }
+
+    private GradientDrawable gradient() {
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] {RED, ACC});
+        d.setCornerRadius(dp(CORNER));
+        return d;
+    }
+
+    private GradientDrawable framed(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setStroke(dp(1), LINE);
+        d.setCornerRadius(dp(CORNER));
+        return d;
     }
 
     private Button button(String label, boolean primary, Runnable action) {
@@ -1455,11 +1458,7 @@ public class MainActivity extends Activity {
         field.setTextColor(TEXT);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        GradientDrawable box = new GradientDrawable();
-        box.setColor(0xFF0C0C0C);
-        box.setStroke(dp(1), LINE);
-        box.setCornerRadius(dp(8));
-        field.setBackground(box);
+        field.setBackground(framed(0xFF0C0C0C));
         field.setPadding(dp(12), dp(12), dp(12), dp(12));
         col.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(button("Connect", true, () -> pasted(field.getText().toString())));
@@ -2073,7 +2072,7 @@ public class MainActivity extends Activity {
         View v = new View(this);
         GradientDrawable pill = new GradientDrawable();
         pill.setColor(0x80A3A39E);
-        pill.setCornerRadii(new float[] {dp(4), dp(4), 0, 0, 0, 0, dp(4), dp(4)});
+        pill.setCornerRadii(new float[] {dp(CORNER), dp(CORNER), 0, 0, 0, 0, dp(CORNER), dp(CORNER)});
         v.setBackground(new InsetDrawable(pill, dp(18), dp(8), 0, dp(8)));
         v.setContentDescription("Harness app menu");
         v.setVisibility(View.GONE);

@@ -56,7 +56,7 @@ test('a right-click on a file call opens the menu of that file with its whole pa
   const openMenu = vi.fn();
   const menu = vi.fn();
   const inputs: Record<string, Record<string, unknown>> = { t1: { file_path: 'C:\\work\\demo\\src\\app.ts' }, t2: { command: 'npm test &&\n  npm run lint' } };
-  const actions = { openMenu, files: { previewHeight: 100, resize: () => {}, open: () => {}, show: () => {}, menu }, detail: async (id: string) => ({ input: inputs[id] ?? {}, result: null }) as unknown as ToolDetail, output: async () => 'all good' };
+  const actions = { openMenu, files: { previewHeight: 100, resize: () => {}, open: () => {}, program: () => {}, show: () => {}, menu }, detail: async (id: string) => ({ input: inputs[id] ?? {}, result: null }) as unknown as ToolDetail, output: async () => 'all good' };
   withActions(<ToolCalls calls={[tool('t1'), tool('t2', { name: 'Bash', label: 'Bash', argument: 'npm test &&…', result: 'exit 0' })]} />, actions);
 
   fireEvent.contextMenu(screen.getByRole('button', { name: /Read/ }), { clientX: 10, clientY: 20 });

@@ -28,7 +28,7 @@ The Harness shows every Session of your PC in one Sidebar: the Sessions of the C
 | **Stats** | Tokens, cost, Limits, and disk use, for each Session and for all of them, on one PC, on some, or on all your PCs. |
 | **Git page** | A full Git client next to the Sessions. |
 | **Terminal Tabs** | A shell in a Tab, in the folder of the Session. |
-| **Devices** | Your PCs work as one: the Sessions of all your PCs are in one Sidebar with the same menu, and the pages show them together. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. The settings of your work are the same on each PC, and each Device keeps its own layout. A share switch for each kind of data. |
+| **Devices** | Your PCs work as one: the Sessions of all your PCs are in one Sidebar with the same menu, and the pages show them together. A repo that is on more than one PC is one Project, and a new Session starts on the PC that you pick. A file of another PC opens on the PC where you sit. The settings of your work are the same on each PC, and each Device keeps its own layout. A share switch for each kind of data. |
 | **Agents on each PC** | Claude finds, reads, starts, and instructs your other Sessions, also on another PC, and the answer comes back by itself. |
 | **Phone** | An Android app that shows the Harness of your PC, with a layout of its own for a narrow screen and for the inner screen of a fold phone. With no connection, your Prompts and your taps wait and go out one time when the PC is back. Your PCs open the files of the phone: copy, send, rename, and delete. |
 | **Your look** | A custom color scheme, a scroll bar choice for each section, and a bottom panel of 1 to 8 rows with status line and system monitor Modules. |

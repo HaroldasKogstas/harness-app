@@ -352,7 +352,7 @@ export function Select<V extends SelectValue>({ label, value, options: given, op
             </div>
           )}
           <ChosenList id={listId} label={listLabel ?? label}>
-            {found.length === 0 && (looks ? <Wait text="Looking…" className="sheet-heading min-h-[calc(1lh+14px)]!" /> : <p className="sheet-heading">No match</p>)}
+            {found.length === 0 && (looks ? <Wait text="Looking…" className="sheet-empty min-h-[calc(1lh+14px)]!" /> : <p className="sheet-empty">No match</p>)}
             {found.map(({ index, label: spans }, place) => {
               const option = options[index] as (typeof options)[number];
               const { section } = option;

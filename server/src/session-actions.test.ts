@@ -246,5 +246,18 @@ test('with the window shell of the asking window, each Show in Explorer and each
     { mode: 'select', path: path.join(tmp, 's1.jsonl') },
     { mode: 'folder', path: tmp },
   ]);
+  asked.length = 0;
+  expect(await all.openShared('open', { path: 'Q:\\work\\demo', real: '', folder: true }, null, show)).toBeNull();
+  expect(await all.openShared('show-in-explorer', { path: 'Q:\\work\\demo\\a.md', real: 'Q:\\work\\demo\\a.md', folder: false }, null, show)).toBeNull();
+  expect(await all.openShared('open', { path: 'Q:\\work\\demo\\a.cmd', real: 'Q:\\work\\demo\\a.cmd', folder: false }, null, show)).toBeNull();
+  expect(asked).toEqual([
+    { mode: 'folder', path: 'Q:\\work\\demo' },
+    { mode: 'select', path: 'Q:\\work\\demo\\a.md' },
+    { mode: 'select', path: 'Q:\\work\\demo\\a.cmd' },
+  ]);
   expect(fs.existsSync(path.join(explorerDir, 'command-line.txt'))).toBe(false);
+  asked.length = 0;
+  expect(await all.openShared('open', { path: '\\\\desk-pc\\C\\work', real: '', folder: true }, null, show)).toBeNull();
+  expect(asked).toEqual([]);
+  expect(commandLine()).toBe(`${fakeExplorer} \\\\desk-pc\\C\\work`);
 });

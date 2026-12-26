@@ -70,7 +70,7 @@ export function Bar({ api, title, sub = null, back, first = false, onPress, acti
 
 export function RowButton({ label, onClick, children, off = false, className = 'text-muted' }: { label: string; onClick(event: MouseEvent<HTMLButtonElement>): void; children: ReactNode; off?: boolean; className?: string }) {
   return (
-    <button type="button" aria-label={label} title={label} disabled={off} onClick={onClick} className={`grid size-11 flex-none place-items-center rounded-lg active:bg-hover disabled:opacity-40 ${className}`}>
+    <button type="button" aria-label={label} title={label} disabled={off} onClick={onClick} className={`grid size-11 flex-none place-items-center rounded-[3px] active:bg-hover disabled:opacity-40 ${className}`}>
       {children}
     </button>
   );
@@ -79,8 +79,8 @@ export function RowButton({ label, onClick, children, off = false, className = '
 export function ListHead({ name, count, open, onToggle, children }: { name: ReactNode; count?: number; open?: boolean; onToggle?(): void; children?: ReactNode }) {
   const words = (
     <>
-      <span className="min-w-0 truncate text-sm font-semibold text-muted">{name}</span>
-      {count !== undefined && <span className="flex-none text-sm text-faint tabular-nums">{count.toLocaleString('en-US')}</span>}
+      <span className="type-module-title min-w-0 truncate leading-normal text-muted">{name}</span>
+      {count !== undefined && <span className="flex-none font-mono text-xs text-faint">{count.toLocaleString('en-US')}</span>}
       {open !== undefined && <Glyph name="down" className={`size-3.5 text-faint ${open ? '' : '-rotate-90'}`} />}
     </>
   );
@@ -100,9 +100,9 @@ export function ListHead({ name, count, open, onToggle, children }: { name: Reac
   );
 }
 
-export function Dock({ testId, className = 'gap-2 px-3 py-2', children }: { testId?: string; className?: string; children: ReactNode }) {
+export function Dock({ testId, className = 'gap-2 p-2', children }: { testId?: string; className?: string; children: ReactNode }) {
   return (
-    <div data-testid={testId} className={`git-dock flex flex-none items-center border-t border-line2 bg-raised ${useTop() ? 'phone-docked' : ''} ${className}`}>
+    <div data-testid={testId} className={`git-dock flex flex-none items-center border-t border-line ${useTop() ? 'phone-docked' : ''} ${className}`}>
       {children}
     </div>
   );

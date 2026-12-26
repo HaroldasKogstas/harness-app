@@ -34,14 +34,14 @@ const rules: Readonly<Record<string, PeerRule>> = {
   'new-session-here': 'control',
   'new-terminal-tab': 'terminal',
   'open-in-git': 'sessions',
-  'show-project-in-explorer': 'itself',
+  'show-project-in-explorer': 'sessions',
   'copy-project-path': 'here',
   'project-settings': 'control',
 };
 
 export const peerRule = (id: string): PeerRule | undefined => (Object.hasOwn(rules, id) ? rules[id] : undefined);
 
-export const itselfText = (name: string): string => `Only on ${name} itself`;
+const itselfText = (name: string): string => `Only on ${name} itself`;
 
 export function peerOff(device: RowDevice, rule: PeerRule | undefined): string | null {
   if (rule === 'here') return null;

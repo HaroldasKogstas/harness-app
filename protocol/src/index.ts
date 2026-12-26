@@ -15,7 +15,7 @@ import { CompactWindow, type CompactView } from './compact.ts';
 import type { SideChatView } from './side-chat.ts';
 import type { HistoryEntry, SearchEntry } from './history.ts';
 import type { MentionItem } from './mentions.ts';
-import { PathPlace, type Networks, type PathMoves } from './network-paths.ts';
+import { PathAction, PathPlace, type Networks, type PathMoves } from './network-paths.ts';
 import { WaitAnswer, type PendingWait } from './waits.ts';
 import type { SystemSample } from './system.ts';
 import type { TrayState } from './tray.ts';
@@ -23,7 +23,7 @@ import type { ExplorerRequest } from './programs.ts';
 import type { WordCounts } from './usage.ts';
 import { DialogKind, type TerminalsState } from './terminals.ts';
 import { railColumnLimit, Shell } from './settings.ts';
-import { deviceClientMessages, DeviceId, RemoteFolder, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
+import { deviceClientMessages, DeviceId, PeerSessionId, RemoteFolder, type DeviceServerMessage, type RemoteWindowView } from './devices.ts';
 import type { ProjectJoin } from './project-join.ts';
 import { settingsCopyClientMessages, type SettingsCopyServerMessage } from './settings-copy.ts';
 import { phoneFilesClientMessages, type PhoneFilesServerMessage } from './phone-files.ts';
@@ -162,7 +162,7 @@ export type ServerMessage =
   | { type: 'delete-result'; id: number; result: DeleteResult }
   | { type: 'rewind-result'; sessionId: string; error: string | null; edit?: boolean }
   | { type: 'fork-result'; id: number; sessionId: string | null; error: string | null; ask?: 'unity' }
-  | { type: 'session-action-result'; id: number; error: string | null }
+  | { type: 'session-action-result'; id: number; error: string | null; note?: string }
   | { type: 'explorer-show'; request: ExplorerRequest }
   | { type: 'path-kind'; id: number; folder: boolean; there?: boolean }
   | ({ type: 'path-moves'; id: number } & PathMoves)
@@ -279,7 +279,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tab-close'), tab: z.string().min(1) }),
   z.object({ type: z.literal('tab-close-others'), tab: z.string().min(1) }),
   z.object({ type: z.literal('session-action'), id: z.number().int(), action: z.enum(['open-in-app', 'show-in-explorer']), sessionId: z.string().min(1) }),
-  z.object({ type: z.literal('path-action'), id: z.number().int(), action: z.enum(['open-in-editor', 'show-in-explorer', 'open']), path: z.string().min(1), line: z.number().int().min(1).nullable() }),
+  z.object({ type: z.literal('path-action'), id: z.number().int(), action: PathAction, path: z.string().min(1), line: z.number().int().min(1).nullable(), device: DeviceId.optional(), session: PeerSessionId.optional() }),
   z.object({ type: z.literal('path-kind'), id: z.number().int(), path: z.string().min(1) }),
   z.object({ type: z.literal('path-moves'), id: z.number().int(), text: z.string().min(1).max(200_000), from: PathPlace, to: PathPlace }),
   z.object({ type: z.literal('command-definition'), id: z.number().int(), name: z.string().min(1).max(300), sessionId: z.string().min(1).nullable(), folder: z.string().min(1).nullable() }),

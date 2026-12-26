@@ -104,7 +104,7 @@ export function RebaseRows({ api, repo, rows, remote, from, setRows }: { api: Gi
                   <div className="flex flex-col gap-2 px-3 pb-3">
                     <div role="radiogroup" aria-label={`Action of ${row.sha.slice(0, 7)}`} className="grid grid-cols-3 gap-2">
                       {actionNames.map(([action, name]) => (
-                        <button key={action} type="button" role="radio" aria-checked={row.action === action} onClick={() => setRows((current) => setAction(current, only, action))} className={`h-11 rounded-lg border text-md active:bg-hover ${row.action === action ? `border-acc bg-tint font-semibold ${actionLooks[action]}` : 'border-line2 text-text'}`}>
+                        <button key={action} type="button" role="radio" aria-checked={row.action === action} onClick={() => setRows((current) => setAction(current, only, action))} className={`h-11 rounded-[3px] text-md ${row.action === action ? `edge font-semibold ${actionLooks[action]}` : 'border border-line2 text-text active:bg-hover'}`}>
                           {name}
                         </button>
                       ))}

@@ -80,6 +80,7 @@ export default defineUi(shared, (api) => {
   }
 
   function Files({ detail }: ChatRendererProps) {
+    const opens = api.useOpensFiles();
     if (detail.files.length === 0) return null;
     return (
       <div data-testid="sent-files" className="flex flex-col gap-2 px-3 pt-0.5 pb-2">
@@ -89,7 +90,7 @@ export default defineUi(shared, (api) => {
               {file.mime.startsWith('image/') && <api.Picture src={file.src} name={file.name} height={48} path={file.path} />}
               <b className="min-w-0 flex-1 truncate font-semibold text-text">{file.name}</b>
               <span className="font-mono text-xs text-faint">{sizeText(file.size)}</span>
-              {api.opensPaths() ? (
+              {opens ? (
                 <>
                   <button type="button" onClick={() => api.openPath(file.path)} className="btn btn-secondary">
                     Open

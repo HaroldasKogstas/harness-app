@@ -20,7 +20,7 @@ import { Wait } from '../Wait.tsx';
 import { useLayoutMode, usePhone } from './mode.ts';
 import { barSub, formView, PhoneGoContext, searchPage } from './nav.ts';
 import { PhoneNote } from './PhoneNote.tsx';
-import { allFoldKey, doingNow, factsOf, phoneParts, phoneSessions, type PhoneHead, type PhonePart, type PhoneRow } from './phoneList.ts';
+import { allFoldKey, doingNow, factsOf, originOf, phoneParts, phoneSessions, type PhoneHead, type PhonePart, type PhoneRow } from './phoneList.ts';
 
 type Props = ComponentProps<typeof Sidebar> & { onNewSession?: () => void; onSearch?: ((text: string) => void) | undefined; onFilterOff?: (() => void) | undefined };
 
@@ -83,6 +83,7 @@ type RowProps = {
   session: ListedSession;
   state: SessionState | undefined;
   facts: string;
+  origin: string | null;
   ago: string | null;
   mark: string;
   members: number;
@@ -102,11 +103,13 @@ type RowProps = {
   actions: RowActions;
 };
 
-const Row = memo(function Row({ session, state, facts, ago, mark, members, open, nested, dim, active, selected, otherTab, terminal, lock, device, keepGoing, admin, keepWarm, muted, actions }: RowProps) {
+const factLine = '\n';
+
+const Row = memo(function Row({ session, state, facts, origin, ago, mark, members, open, nested, dim, active, selected, otherTab, terminal, lock, device, keepGoing, admin, keepWarm, muted, actions }: RowProps) {
   const name = rowName(session);
   const doing = doingNow(state);
   const id = session.sessionId;
-  const under = doing !== null || device !== null || facts !== '';
+  const under = doing !== null || facts !== '';
   return (
     <div
       role="option"
@@ -115,6 +118,8 @@ const Row = memo(function Row({ session, state, facts, ago, mark, members, open,
       data-active={active || undefined}
       data-nested={nested || undefined}
       data-dim={dim || undefined}
+      data-live={isLive(state) || undefined}
+      data-under={under || undefined}
       data-unread={(state?.unread === true && !showsRunning(state)) || state?.state === 'needs-you' || undefined}
       onClick={(event) => actions.open(session, event.ctrlKey)}
       onAuxClick={(event) => {
@@ -129,6 +134,7 @@ const Row = memo(function Row({ session, state, facts, ago, mark, members, open,
       <span className="phone-row-text">
         <span className="phone-row-line">
           <span className="phone-row-dot">{nested && !isLive(state) ? <Icon name="nest" className="size-3 text-faint" /> : <StateDot state={state} tasks={false} />}</span>
+          {device !== null && <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.id} size={15} offline={!device.online} label={device.online ? device.name : `${device.name}, offline`} />}
           <StartedMark sessionId={id} />
           <IncognitoMark on={session.incognito} className="size-3.5" />
           <span data-testid="row-name" className="phone-row-name">
@@ -141,23 +147,26 @@ const Row = memo(function Row({ session, state, facts, ago, mark, members, open,
           <KeepWarmMark view={keepWarm} />
           <MutedMark on={muted} />
           {otherTab && <Icon name="tab" className="size-3 flex-none text-faint" />}
-          {ago !== null && (
-            <span data-testid="row-ago" className="phone-row-ago">
-              {ago}
+          {(origin !== null || ago !== null) && (
+            <span className="phone-row-end">
+              {origin !== null && <span className="flair">{origin}</span>}
+              {ago !== null && (
+                <span data-testid="row-ago" className="phone-row-ago">
+                  {ago}
+                </span>
+              )}
             </span>
           )}
         </span>
         {under && (
           <span data-testid="row-under" className="phone-row-under">
             {doing !== null && <span data-tone={doing.tone}>{doing.text}</span>}
-            {device !== null && (
-              <span className="flex min-w-0 flex-none items-center gap-1">
-                <DeviceIcon icon={device.icon} color={device.color} kind={device.kind} seed={device.id} size={12} offline={!device.online} />
-                {device.name}
-                {!device.online && ', offline'}
-              </span>
-            )}
-            {facts !== '' && <span className="min-w-0 truncate">{facts}</span>}
+            {facts !== '' &&
+              facts.split(factLine).map((fact) => (
+                <span key={fact} className="flair">
+                  {fact}
+                </span>
+              ))}
           </span>
         )}
       </span>
@@ -194,24 +203,30 @@ function Head({ head, mark, onFold, onMenu, onNew }: { head: PhoneHead; mark: st
         }}
         className="phone-project-name"
       >
-        {onFold !== null && (
-          <span className={`flex-none text-faint ${head.open ? '' : '-rotate-90'}`}>
-            <Icon name="down" className="size-3.5" />
+        {head.device === undefined ? (
+          <span data-gone={(head.gone && head.away.length === 0) || undefined} className="phone-folder">
+            <Icon name="folder" className="size-3" />
           </span>
+        ) : (
+          <DeviceIcon icon={head.device.icon} color={head.device.color} kind={head.device.kind} seed={head.device.id} size={22} tile offline={!head.device.online} />
         )}
-        {head.device !== undefined && <DeviceIcon icon={head.device.icon} color={head.device.color} kind={head.device.kind} seed={head.device.id} size={16} offline={!head.device.online} />}
-        <span className="min-w-0 truncate">{marked(head.name, mark)}</span>
-        {head.near !== undefined && <span className="min-w-0 flex-none truncate text-xs font-normal text-faint">{head.near}</span>}
+        <span className="min-w-0 flex-1 truncate">
+          {marked(head.name, mark)}
+          {head.near !== undefined && <span className="ml-2 font-mono text-xs text-faint">{head.near}</span>}
+        </span>
         {head.urgent !== undefined && <StateDot state={head.urgent} tasks={false} />}
-        {head.pinned && <Icon name="pin" className="size-3 flex-none text-acc" />}
+        {head.device !== undefined && !head.device.self && !head.device.online && <span className="phone-mono">offline</span>}
+        {head.gone && head.away.length === 0 && <span className="phone-mono">folder gone</span>}
         {[...new Map(head.away.map((place) => [place.device.id, place.device])).values()].map((device) => (
           <DeviceIcon key={device.id} icon={device.icon} color={device.color} kind={device.kind} seed={device.id} size={14} offline={!device.online} label={`On ${device.name}`} />
         ))}
-        <span data-testid="project-count" className="flex-none text-sm font-normal text-faint">
+        {head.pinned && <Icon name="pin" className="size-3 flex-none text-acc" />}
+        <span data-testid="project-count" className="phone-mono">
           {head.count}
         </span>
-        {head.device !== undefined && !head.device.self && !head.device.online && <span className="flex-none text-sm font-normal text-faint">offline</span>}
-        {head.gone && head.away.length === 0 && <span className="flex-none text-sm font-normal text-faint">folder gone</span>}
+        <span className={`flex-none text-faint ${onFold === null ? 'invisible' : head.open ? '' : '-rotate-90'}`}>
+          <Icon name="down" className="size-3.5" />
+        </span>
       </button>
       {onNew !== undefined && (
         <button type="button" aria-label={onNew.label} onClick={onNew.run} className="phone-button">
@@ -313,7 +328,8 @@ export function PhoneList({ sessions, states = noStates, held, activeSessionId, 
         key={id}
         session={session}
         state={states[id]}
-        facts={factsOf(session, view, place === 'pinned' || place === 'archived' || (place !== 'project' && flairOn(view, 'project'))).join(' · ')}
+        facts={factsOf(session, view, place === 'pinned' || place === 'archived' || (place !== 'project' && flairOn(view, 'project'))).join(factLine)}
+        origin={originOf(session, view)}
         ago={session.lastActivity === null || !flairOn(view, 'activity') ? null : formatAgo(session.lastActivity, now)}
         mark={sessionMark}
         members={members}
@@ -372,13 +388,13 @@ export function PhoneList({ sessions, states = noStates, held, activeSessionId, 
             className="phone-group"
           >
             {!filtering && (
-              <span className={item.open ? '' : '-rotate-90'}>
+              <span className={`text-faint ${item.open ? '' : '-rotate-90'}`}>
                 <Icon name="down" className="size-3.5" />
               </span>
             )}
             <span className="min-w-0 truncate">{item.group.name}</span>
+            <span className="phone-mono">{item.count}</span>
             {item.urgent !== undefined && <StateDot state={item.urgent} tasks={false} />}
-            <span className="text-faint">{item.count}</span>
           </button>
           {item.open && item.count === 0 && <p className="phone-group-empty">Hold a Project, then tap Move to group.</p>}
         </Fragment>
@@ -387,7 +403,8 @@ export function PhoneList({ sessions, states = noStates, held, activeSessionId, 
     const fold = item.fold;
     const kept = projectViews[path ?? allFoldKey];
     return (
-      <section key={item.key} role="group" aria-label={item.label} data-path={path ?? undefined} className="flex flex-col">
+      <section key={item.key} role="group" aria-label={item.label} data-path={path ?? undefined} className="phone-card">
+        {(item.place === 'pinned' || item.place === 'archived') && <h2 className="phone-card-title">{item.label}</h2>}
         {head !== null && (
           <Head
             head={head}

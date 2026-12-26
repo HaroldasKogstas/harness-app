@@ -17,15 +17,15 @@ const latestSchema = z.object({
 type Latest = z.infer<typeof latestSchema>;
 
 const style = `
-body { margin: 0; background: #151515; color: #e8e8e8; font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 0; background: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, .045) 1px, transparent 1.6px) 0 0 / 22px 22px #0f0f0f; color: #ebebe8; font: 16px/1.5 system-ui, sans-serif; }
 main { max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem; }
 h1 { font-size: 1.6rem; margin: 0 0 1.5rem; }
-a.button { display: block; margin: 0 0 1rem; padding: 1.1rem 1rem; border-radius: 0.75rem; text-align: center; font-size: 1.2rem; font-weight: 600; text-decoration: none; color: #151515; background: linear-gradient(90deg, #e3343c, #f5733b); }
-a.button.second { color: #e8e8e8; background: #2a2a2a; border: 1px solid #444; }
+a.button { display: block; margin: 0 0 1rem; padding: 1.1rem 1rem; border-radius: 3px; text-align: center; font-size: 1.2rem; font-weight: 600; text-decoration: none; color: #1d130c; background: linear-gradient(90deg, #e6544f, #f5733b); }
+a.button.second { color: #ebebe8; background: #1b1b1b; border: 1px solid #2c2c2c; }
 a.button[aria-disabled="true"] { opacity: 0.4; pointer-events: none; }
-p { margin: 0 0 1rem; color: #b8b8b8; }
-p.note { color: #f5a35b; }
-ol { padding-left: 1.25rem; color: #b8b8b8; }
+p { margin: 0 0 1rem; color: #a3a39e; }
+p.note { color: #f4a683; }
+ol { padding-left: 1.25rem; color: #a3a39e; }
 `;
 
 const page = `<!doctype html>

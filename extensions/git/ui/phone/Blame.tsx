@@ -112,7 +112,7 @@ export function Blame({ region, screen }: ScreenProps<'blame'>) {
       </div>
       {chosen !== null && (
         <Dock testId="phone-blame-commit" className="gap-1 py-1 pl-1">
-          <button type="button" onClick={() => push({ kind: 'commit', target: { kind: 'commit', sha: chosen.sha } })} className="flex min-h-[52px] min-w-0 flex-1 flex-col justify-center rounded-lg px-2 text-left active:bg-hover">
+          <button type="button" onClick={() => push({ kind: 'commit', target: { kind: 'commit', sha: chosen.sha } })} className="flex min-h-[52px] min-w-0 flex-1 flex-col justify-center rounded-[3px] px-2 text-left active:bg-hover">
             <span className="truncate text-md text-text">{chosen.subject}</span>
             <span className="truncate text-sm text-faint">{`${chosen.sha.slice(0, 7)} · ${chosen.author} · ${commitDate(chosen.time)}`}</span>
           </button>

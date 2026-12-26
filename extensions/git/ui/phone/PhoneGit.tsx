@@ -32,12 +32,11 @@ function Segments({ region, segment, bare }: { region: RegionProps; segment: Seg
     setPage({ view });
   };
   return (
-    <div role="tablist" aria-label="Parts of the repository" className="flex h-11 flex-none border-b border-line">
+    <div role="tablist" aria-label="Parts of the repository" className="segments m-2 flex">
       {names.map((name) => (
-        <button key={name} type="button" role="tab" aria-selected={segment === name} onClick={() => show(name)} className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 text-md active:bg-hover ${segment === name ? 'font-semibold text-text' : 'text-muted'}`}>
+        <button key={name} type="button" role="tab" aria-selected={segment === name} onClick={() => show(name)} className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
           {segmentNames[name]}
-          {name === 'changes' && changes > 0 && <span className={`rounded-full px-1.5 text-xs leading-5 font-semibold tabular-nums ${counts?.conflicted ? 'bg-acc text-on-grad' : 'bg-active text-text'}`}>{changes.toLocaleString('en-US')}</span>}
-          {segment === name && <span aria-hidden="true" className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-acc" />}
+          {name === 'changes' && changes > 0 && <span className={`flex-none rounded-[3px] px-1 font-mono text-xs leading-4 ${counts?.conflicted ? 'bg-acc text-on-grad' : 'bg-line2 text-text'}`}>{changes.toLocaleString('en-US')}</span>}
         </button>
       ))}
     </div>

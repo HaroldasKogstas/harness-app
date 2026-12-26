@@ -19,7 +19,8 @@
   display: flex;
   flex-direction: column;
   place-items: stretch;
-  background: var(--bg);
+  border-top: 1px solid var(--line);
+  background: var(--glass);
   pointer-events: none;
   animation: none;
 }
@@ -30,8 +31,8 @@
 
 .phone-wait[data-chat] i {
   flex: none;
-  border-radius: 5px;
-  background: var(--raised);
+  border-radius: 2px;
+  background: var(--line);
 }
 
 [data-phone] .remote-over {
@@ -40,8 +41,9 @@
 }
 
 [data-phone] .remote-over[data-testid='wait'] {
-  padding: 8px 14px;
-  border-radius: 18px;
+  padding: 7px 13px;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
   background: var(--raised);
 }
 
@@ -84,7 +86,7 @@
   width: 58%;
   height: 42px;
   margin-bottom: 11px;
-  border-radius: 14px 14px 4px;
+  border-radius: 3px;
 }
 
 .chat-bones > :nth-child(even) > i:first-child {
@@ -180,7 +182,6 @@
 
 [data-phone] [data-testid='turn-agents'] {
   row-gap: 0;
-  font-family: var(--font-sans);
 }
 
 [data-phone] button[data-testid='turn-agent'] {
@@ -194,30 +195,28 @@
 
 [data-phone] :is([data-testid='prompt'], [data-testid='command'], [data-testid='shell']) {
   gap: 0;
-  max-width: 85%;
+  max-width: 90%;
 }
 
 [data-phone] :is([data-testid='prompt'], [data-testid='command'], [data-testid='shell']) .bg-bubble:not(span) {
-  padding: 9px 13px;
-  border-color: transparent;
-  border-radius: 14px 14px 4px 14px;
-}
-
-[data-phone] [data-testid='command-text'] {
-  font: 400 var(--t-md)/1.55 var(--font-sans);
+  padding: 9px 12px;
 }
 
 [data-phone] [data-testid='shell'] > :last-child {
   height: 28px;
-  font: 400 var(--t-xs)/28px var(--font-sans);
+  font: 400 var(--t-xs)/28px var(--font-mono);
 }
 
 [data-phone] [data-testid='side-question'] > button > span:first-of-type {
   display: none;
 }
 
-[data-phone] :is(.prompt-edge, .reply-edge)::before {
-  display: none;
+[data-phone] .prompt-edge::before {
+  right: -8px;
+}
+
+[data-phone] .reply-edge::before {
+  left: -8px;
 }
 
 .message-foot {
@@ -226,7 +225,7 @@
   align-items: center;
   height: 28px;
   color: var(--faint);
-  font-size: var(--t-xs);
+  font: 400 var(--t-xs)/1.4 var(--font-mono);
 }
 
 .message-foot[data-right] {
@@ -240,7 +239,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 14px;
+  border-radius: 3px;
   color: var(--muted);
 }
 
@@ -295,7 +294,7 @@
   min-height: var(--phone-hit);
   padding-inline: 12px 8px;
   border: 1px dashed var(--line2);
-  border-radius: 14px;
+  border-radius: 3px;
   color: var(--muted);
   font-size: var(--t-md);
 }
@@ -308,7 +307,6 @@
   height: var(--phone-hit);
   margin: 4px 16px;
   padding-inline: 12px;
-  border-radius: 8px;
   font-size: var(--t-md);
 }
 
@@ -318,15 +316,14 @@
 }
 
 [data-phone] [data-testid='latest'] {
-  right: 12px;
-  bottom: 12px;
+  right: var(--phone-gap);
+  bottom: var(--phone-gap);
   left: auto;
   justify-content: center;
   width: 40px;
   height: 40px;
   padding: 0;
   translate: none;
-  border-radius: 20px;
   font-size: 0;
 }
 
@@ -337,7 +334,7 @@
 
 [data-phone] .chat-foot {
   container: foot / inline-size;
-  padding: 0;
+  padding: 0 var(--phone-gap) var(--phone-gap);
 }
 
 [data-phone] .chat-foot > div {
@@ -345,15 +342,16 @@
 }
 
 html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
-  background: var(--raised);
+  background: var(--glass);
 }
 
 [data-phone] :is(.chat-foot, .prompt-dock, .keyboard-dock) {
   position: relative;
 }
 
-[data-phone] :is(.chat-foot, .prompt-dock)[data-slides] {
-  background: var(--bg);
+[data-phone] :is(.chat-foot, .prompt-dock)[data-slides],
+[data-phone] .keyboard-dock {
+  background: var(--glass);
 }
 
 [data-phone] :is(.chat-foot, .prompt-dock, .keyboard-dock[data-slides])::after {
@@ -363,26 +361,19 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   right: 0;
   left: 0;
   height: 60dvh;
-  background: var(--raised);
+  background: var(--glass);
 }
 
 [data-phone] .chat-foot [data-testid='docked-area'] {
-  gap: 0;
+  gap: 6px;
 }
 
 [data-phone] .chat-foot :is([data-testid='resume-warning'], [data-testid='cache-warm'], [data-testid='cache-countdown']) {
   display: var(--cache-line, flex);
-  justify-content: center;
-  height: 28px;
-  padding-inline: var(--phone-pad);
-  border-top: 1px solid var(--line);
-  background: var(--raised);
+  height: 20px;
+  padding-inline: 4px;
   color: var(--faint);
-  font-size: var(--t-xs);
-}
-
-[data-phone] .chat-foot :is([data-testid='resume-warning'], [data-testid='cache-warm'], [data-testid='cache-countdown']) > svg {
-  display: none;
+  font-size: var(--t-sm);
 }
 
 [data-phone] [data-testid='cache-countdown'] > p {
@@ -392,7 +383,7 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 [data-phone] [data-testid='cache-countdown'] > .btn {
   height: var(--phone-hit);
   min-height: 0;
-  margin-block: -8px;
+  margin-block: -12px;
   border: 0;
   background: none;
   color: var(--acc2);
@@ -400,7 +391,7 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 }
 
 [data-phone] [data-chat-view] > .isolate.flex-1 {
-  min-height: 0;
+  min-height: var(--phone-gap);
   overflow: hidden;
 }
 
@@ -410,11 +401,8 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   }
 }
 
-[data-phone] :is([data-testid='activity-line'], [data-testid='task-card'], [data-testid='open-question'], [data-testid='docked-area'] > p[role='alert']) {
-  margin: 0;
-  border-width: 1px 0 0;
-  border-radius: 0;
-  background: var(--raised);
+[data-phone] :is([data-testid='activity-line'], [data-testid='task-card'], [data-testid='open-question']) {
+  margin-bottom: 6px;
 }
 
 [data-phone] [data-testid='activity-line'] {
@@ -423,8 +411,10 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   align-items: center;
   width: 100%;
   height: 36px;
-  padding-inline: var(--phone-pad);
-  border-color: var(--line);
+  padding-inline: 11px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--field);
   color: var(--muted);
 }
 
@@ -456,9 +446,9 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 }
 
 [data-phone] [data-testid='activity-tasks'] {
-  height: 36px;
-  margin-right: calc(-1 * var(--phone-pad));
-  padding-inline: 4px var(--phone-pad);
+  height: 34px;
+  margin-right: -11px;
+  padding-inline: 4px 11px;
   border: 0;
   background: none;
   color: var(--acc2);
@@ -478,13 +468,21 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 }
 
 [data-phone] [data-testid='task-card'] > button {
-  height: 40px;
-  padding-inline: var(--phone-pad);
+  height: 38px;
+  padding-inline: 11px;
 }
 
 [data-phone] [data-testid='task-rows'] > li {
   height: 32px;
-  padding-inline: var(--phone-pad);
+  padding-inline: 11px;
+}
+
+[data-phone] [data-testid='task-rows'] > li[data-status='in_progress'] {
+  background: var(--hover);
+}
+
+[data-phone] .asked-option[data-on] {
+  background: none;
 }
 
 [data-phone] [data-testid='open-question'] {
@@ -492,11 +490,11 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 }
 
 [data-phone] [data-testid='open-question'] > div {
-  padding-inline: var(--phone-pad) 0;
+  padding-inline: 11px 0;
 }
 
 [data-phone] [data-testid='open-question'] button {
-  height: 44px;
+  height: 42px;
   border: 0;
   background: none;
 }
@@ -506,7 +504,7 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 }
 
 [data-phone] [data-testid='docked-area'] > p[role='alert'] {
-  padding: 4px var(--phone-pad);
+  padding: 4px 11px;
 }
 
 [data-phone] :is(.table-scroll, .code-block pre) {
@@ -537,27 +535,12 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   border-radius: 0;
 }
 
-[data-phone] [data-testid='docked-area'] > :has(> .dock-card) {
-  gap: 0;
-}
-
 [data-phone] :is(.chat-foot, .prompt-dock) :has(> .dock-card) {
   position: relative;
 }
 
-[data-phone] :is(.chat-foot, .prompt-dock) :has(> .dock-card)::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 2;
-  height: 1px;
-  background: var(--active);
-  pointer-events: none;
-}
-
 [data-phone] [data-testid='card-steps'] {
   justify-content: center;
-  border-top: 1px solid var(--line);
 }
 
 [data-phone] [data-testid='card-steps'] button {
@@ -573,13 +556,11 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
 
 [data-phone] :is(.chat-foot, .prompt-dock) .dock-card {
   gap: 10px;
-  padding: 0 16px;
+  padding: 0 11px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scroll-padding-block: 44px 62px;
   scrollbar-width: none;
-  border-width: 1px 0 0;
-  border-radius: 14px 14px 0 0;
 }
 
 [data-phone] .dock-card > * {
@@ -592,8 +573,8 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   z-index: 1;
   align-items: center;
   min-height: 44px;
-  margin-inline: -16px;
-  padding: 10px 16px 6px;
+  margin-inline: -11px;
+  padding: 10px 11px 6px;
   background: var(--active);
 }
 
@@ -611,12 +592,12 @@ html[data-keyboard]:has(.chat-foot, .prompt-dock, .keyboard-dock) {
   position: sticky;
   bottom: -1px;
   z-index: 1;
-  margin-inline: -16px;
+  margin-inline: -11px;
   background: var(--active);
 }
 
 [data-phone] :is(.dock-card, .dock-card > form) > :last-child:has(> .btn) {
-  padding: 8px 16px 10px;
+  padding: 8px 11px 11px;
 }
 
 html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, textarea):focus) .prompt-frame {
@@ -671,9 +652,11 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 }
 
 [data-phone] .dock-card [role='listbox'] {
-  gap: 0;
-  margin-inline: -16px;
-  border-top: 1px solid var(--line2);
+  gap: 6px;
+}
+
+[data-phone] .dock-card > [role='listbox']:last-child {
+  padding: 4px 11px 11px;
 }
 
 @media (pointer: coarse) {
@@ -688,19 +671,29 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   }
 }
 
+[data-phone] .dock-card :is(.answer, .step-chip) {
+  --edge-fill: var(--active);
+}
+
 [data-phone] .dock-card .answer {
-  padding: 11px 16px;
-  border-width: 0;
-  border-radius: 0;
+  padding: 10px 11px;
+  border-color: var(--line2);
   font-size: var(--t-md);
 }
 
-[data-phone] .dock-card .answer + .answer {
-  border-top: 1px solid var(--line);
+[data-phone] .dock-card :is(.answer[data-on], .step-chip[aria-current='step']),
+[data-phone] .dock-card > [role='listbox']:last-child > .answer:first-child {
+  border-color: transparent;
+  background: linear-gradient(var(--edge-fill), var(--edge-fill)) padding-box, var(--grad) border-box;
+  box-shadow: var(--glow-edge);
+  color: var(--text);
+}
+
+[data-phone] .dock-card .answer[data-on]::before {
+  content: none;
 }
 
 [data-phone] .dock-card > [role='listbox']:last-child > .answer:first-child {
-  color: var(--acc2);
   font-weight: 600;
 }
 
@@ -710,8 +703,8 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 
 [data-phone] .dock-card [data-testid='step-bar'] {
   flex-wrap: nowrap;
-  margin-inline: -16px;
-  padding-inline: 16px;
+  margin-inline: -11px;
+  padding-inline: 11px;
   overflow: auto hidden;
   scrollbar-width: none;
 }
@@ -720,24 +713,15 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   flex: none;
   height: 36px;
   padding-inline: 12px;
-  border-radius: 8px;
-  font: 500 var(--t-sm)/1 var(--font-sans);
 }
 
 [data-phone] .dock-card .answer:active {
-  background: var(--hover);
-}
-
-[data-phone] .dock-card .answer[data-on]::before {
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 3px;
-  border-radius: 0;
+  --edge-fill: var(--hover);
+  background-color: var(--hover);
 }
 
 @media (pointer: coarse) {
-  [data-phone] .dock-card .answer[aria-selected='true'] {
+  [data-phone] .dock-card :is(.answer[aria-selected='true'], .btn[data-focus]) {
     outline: none;
   }
 
@@ -764,37 +748,21 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
-
-  [data-phone] .dock-card > [role='listbox']:last-child > .answer:nth-child(2) {
-    border-top: 0;
-  }
-
-  [data-phone] .dock-card > [role='listbox']:last-child > .answer:nth-child(even) {
-    border-left: 1px solid var(--line);
-  }
 }
 
 [data-phone] :is(.chat-foot, .prompt-dock) :is([data-testid='prompt-box'], .phone-box) {
   flex: none;
   gap: 2px;
-  padding: 4px 6px;
-  border: 0;
-  border-top: 1px solid var(--line2);
-  border-radius: 0;
-  background: var(--raised);
+  padding: 3px 5px;
+  border-radius: 3px;
 }
 
-[data-phone] :is(.chat-foot, .prompt-dock) .prompt-frame[data-incognito]:not(.prompt-shell) {
-  border-top: 1px dashed var(--incognito-line);
-  background: var(--incognito);
+[data-phone] .prompt-dock > [data-testid='prompt-box'] {
+  margin: 0 var(--phone-gap) var(--phone-gap);
 }
 
-[data-phone] :is(.chat-foot, .prompt-dock) .prompt-shell {
-  border-top-color: var(--acc);
-}
-
-[data-phone] :is(.chat-foot, .prompt-dock) :is(.prompt-glow, .prompt-ring) {
-  display: none;
+[data-phone] .prompt-frame:not(.prompt-shell, [data-incognito], :focus-within) {
+  border-color: var(--line2);
 }
 
 [data-phone] :is([data-testid='prompt-box'] [role='textbox'], .phone-field) {
@@ -806,8 +774,6 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 
 [data-phone] .prompt-frame [data-testid='file-chip'] {
   height: 40px;
-  border-radius: 10px;
-  font-family: var(--font-sans);
 }
 
 [data-phone] .prompt-frame [data-testid='file-strip'] button[aria-label^='Take out'] {
@@ -833,6 +799,10 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 
 [data-phone] .prompt-menu :is([role='option'] > button, [aria-hidden='true'][data-soft]) {
   display: none;
+}
+
+[data-phone] .prompt-menu [aria-hidden='true']:not([data-soft]) {
+  background: var(--hover);
 }
 
 [data-phone] .prompt-menu .slash-hint {
@@ -901,23 +871,41 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   width: calc(44px * var(--unzoom, 1));
 }
 
-[data-phone] .row-one {
-  border-color: transparent;
-  padding-inline: 4px;
+[data-phone] .prompt-line :is(.row-word-chip, .row-toggle, .line-end) {
+  position: relative;
+  height: calc(32px * var(--unzoom, 1));
+}
+
+[data-phone] .prompt-line :is(.row-word-chip, .row-toggle, .line-end)::after {
+  position: absolute;
+  inset: calc(-7px * var(--unzoom, 1)) -4px;
+  content: '';
+}
+
+[data-phone] .prompt-line .row-word-chip {
+  border-color: var(--line2);
+  padding-inline: 9px;
+}
+
+[data-phone] .prompt-line .row-toggle {
+  min-width: calc(36px * var(--unzoom, 1));
 }
 
 [data-phone] .prompt-line .line-end {
-  width: calc(44px * var(--unzoom, 1));
-  min-width: 0;
-  padding: 4px;
-  border: 0;
-  border-radius: 14px;
-  background-clip: content-box;
-  box-shadow: none;
+  width: calc(42px * var(--unzoom, 1));
+  height: calc(36px * var(--unzoom, 1));
+  min-height: 0;
+  margin: calc(4px * var(--unzoom, 1)) 2px;
+  padding: 0;
+  border-radius: 2px;
+}
+
+[data-phone] .prompt-line .line-end::after {
+  inset: calc(-5px * var(--unzoom, 1)) -3px;
 }
 
 [data-phone] .prompt-line .line-end.btn-secondary {
-  background-color: var(--line2);
+  background-color: var(--raised);
   color: var(--text);
 }
 
@@ -932,12 +920,9 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 }
 
 [data-phone] .prompt-menu {
-  right: 0 !important;
-  left: 0 !important;
+  right: -1px !important;
+  left: -1px !important;
   z-index: 20;
-  margin-bottom: 0 !important;
-  border-width: 1px 0 0;
-  border-radius: 14px 14px 0 0;
 }
 
 [data-phone] .prompt-menu [role='option']::after {
@@ -961,7 +946,7 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   flex: 1 1 auto;
   height: 36px;
   padding-inline: 4px;
-  border-radius: 8px;
+  border-radius: 3px;
   color: var(--muted);
   font: 500 var(--t-base)/1 var(--font-sans);
   white-space: nowrap;
@@ -974,8 +959,9 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 }
 
 [data-phone] .prompt-find > button[aria-pressed='true'] {
-  border-color: var(--acc-line);
-  background: var(--tint);
+  border-color: transparent;
+  background: linear-gradient(var(--active), var(--active)) padding-box, var(--grad) border-box;
+  box-shadow: var(--glow-edge);
   color: var(--text);
 }
 
@@ -1064,11 +1050,25 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   padding-inline: 16px 8px;
 }
 
-.side-sheet-head button {
+.side-sheet-head > button {
   height: 40px;
   padding-inline: 10px;
-  border-radius: 8px;
   font-size: var(--t-sm);
+}
+
+.side-sheet-head [data-testid='side-chat-chips'] button[aria-expanded] {
+  position: relative;
+  height: 32px;
+  min-height: 0;
+  padding-inline: 9px;
+  border-radius: 3px;
+  overflow: visible;
+}
+
+.side-sheet-head [data-testid='side-chat-chips'] button[aria-expanded]::after {
+  position: absolute;
+  inset: -7px -3px;
+  content: '';
 }
 
 .side-sheet > p {
@@ -1102,17 +1102,33 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 }
 
 .side-sheet .bg-bubble {
-  max-width: 85%;
-  padding: 9px 13px;
-  border: 0;
-  border-radius: 14px 14px 4px 14px;
-  background: var(--active);
+  max-width: 90%;
+  padding: 9px 12px;
   font-size: var(--t-md);
 }
 
 .side-sheet [data-testid='side-chat-foot'] {
   padding-bottom: env(safe-area-inset-bottom);
+  border: 0;
   border-radius: 0;
+}
+
+.side-sheet [data-testid='side-chat-foot'] > div:has(> textarea) {
+  margin: 0 var(--phone-gap) var(--phone-gap);
+  padding: 3px 5px 3px 11px;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  background: var(--active);
+}
+
+.side-sheet [data-testid='side-chat-foot'] > div:has(> textarea:focus) {
+  border-color: var(--lift-line);
+}
+
+.side-sheet [data-testid='side-chat-foot'] > div:has(> textarea:focus:not(:placeholder-shown)) {
+  border-color: transparent;
+  background: linear-gradient(var(--active), var(--active)) padding-box, var(--grad) border-box;
+  box-shadow: var(--glow-edge);
 }
 
 .side-sheet textarea {
@@ -1125,15 +1141,21 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 }
 
 .side-sheet .btn-primary {
+  position: relative;
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 36px;
   min-width: 0;
-  padding: 4px;
-  border: 0;
-  border-radius: 14px;
-  background-clip: content-box;
-  box-shadow: none;
+  min-height: 0;
+  margin: 4px 0;
+  padding: 0;
+  border-radius: 2px;
+}
+
+.side-sheet .btn-primary::after {
+  position: absolute;
+  inset: -5px;
+  content: '';
 }
 
 @media (max-height: 260px) {
@@ -1165,7 +1187,6 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 [data-phone] .picture-bar button {
   min-width: var(--phone-hit);
   height: var(--phone-hit);
-  border-radius: 8px;
 }
 
 [data-phone] .picture-bar button svg {
@@ -1218,16 +1239,8 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   gap: 0;
   max-width: none;
   height: auto;
-  padding: 0 0 8px;
-  border: 0;
-  border-bottom: 1px solid var(--line2);
-  border-radius: 0;
-  background: var(--raised);
-  box-shadow: none;
-}
-
-[data-phone] [data-testid='find-bar']::before {
-  display: none;
+  margin: var(--phone-gap);
+  padding: 0 0 7px;
 }
 
 [data-phone] [data-testid='find-bar'] > input {
@@ -1261,9 +1274,8 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 [data-phone] [data-testid='find-bar'] > [role='group'] {
   flex: 1 1 100%;
   order: 4;
-  height: 44px;
-  margin-inline: 12px;
-  border-radius: 8px;
+  height: 40px;
+  margin-inline: 7px;
 }
 
 [data-phone] [data-testid='find-bar'] > [role='group'] > button {
@@ -1319,7 +1331,7 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 [data-phone] [data-testid='first-row'] {
   align-self: center;
   color: var(--faint);
-  font: 400 var(--t-xs)/1.4 var(--font-sans);
+  font: 400 var(--t-xs)/1.6 var(--font-mono);
   text-align: center;
 }
 
@@ -1331,7 +1343,7 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
   min-height: var(--phone-hit);
   padding: 0 12px;
   border: 1px solid var(--line2);
-  border-radius: 10px;
+  border-radius: 3px;
   background: var(--field);
   text-align: left;
 }
@@ -1392,12 +1404,11 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 
 [data-phone] .prompt-note {
   padding-inline: 8px;
-  font: 400 var(--t-xs)/1.4 var(--font-sans);
+  font: 400 var(--t-xs)/1.4 var(--font-mono);
 }
 
 [data-phone] [data-testid='prompt-first'] {
   padding: 6px 14px;
-  font: 400 var(--t-xs)/1.4 var(--font-sans);
 }
 
 [data-phone] .dock-card label :is(input:not([type='checkbox']), .select-box, [role='combobox'], select) {
@@ -1416,11 +1427,4 @@ html[data-keyboard] :is(.chat-foot, .prompt-dock):has(.dock-card :is(input, text
 [data-phone] [data-testid='local-notice'] {
   max-width: 100%;
   padding: 8px 12px;
-  border-radius: 10px;
-  font: 400 var(--t-sm)/1.45 var(--font-sans);
-}
-
-[data-phone] :is([data-testid='compaction'], [data-testid='interrupt']),
-[data-phone] :is([data-testid='compaction'], [data-testid='interrupt']) .font-mono {
-  font-family: var(--font-sans);
 }

@@ -25,7 +25,7 @@ import { AskCard } from './AskCard.tsx';
 import { answerMs, askedWith, noneAsked, pickedWith, settingsWith, unanswered, type Asked } from './askedSettings.ts';
 import { Boundary } from './boundary.tsx';
 import { bridge, copyText, fronting, mainUi, onNetwork, phoneApp, phoneCalls, remote, tellDrawn, windowId } from './bridge.ts';
-import { pageIdOf, pageNameOf, socketUrl, type RemoteTarget } from '@harness/protocol/remote-frame';
+import { pageIdOf, pageNameOf, socketUrl, type PathAsk, type PathDone, type RemoteTarget } from '@harness/protocol/remote-frame';
 import { holdMs, noAnswer, sameHold } from '@harness/protocol/held';
 import { focusHeld, frameLink, type PlaceMessage } from './remote/frameLink.ts';
 import { typedTaker } from './remote/formDraft.ts';
@@ -47,9 +47,9 @@ import { StandIn } from './remote/StandIn.tsx';
 import { useRemoteTabs } from './remote/useRemoteTabs.tsx';
 import { useFormFrame, type AttachFile } from './remote/useFormFrame.ts';
 import { deviceOf, formFolder, formPlaces, movedTo, pastePlaces, pathPlaces, readyForm, rowOf as formRowOf, twinOn, withPlace, type FormPlaces } from './devices/formPlaces.ts';
-import { isNetworkPath, noMoves, noNetworks, withPlaces, type Networks, type PathMoves, type PathPlace } from '@harness/protocol/network-paths';
+import { isNetworkPath, noMoves, noNetworks, seenFrom, withPlaces, type Networks, type PathAction, type PathMoves, type PathPlace } from '@harness/protocol/network-paths';
 import type { PathLink } from './usePathMoves.ts';
-import { homeName, receiveRemote, shownItems, showsKind } from './remote/access.ts';
+import { homeName, opensHere, receiveRemote, shownItems, showsKind } from './remote/access.ts';
 import { fileMenuGroups, type FileMenuTarget } from './fileMenu.ts';
 import { FileView, neverText, saveChatFile, type ShownFile } from './FileView.tsx';
 import { ChatView, SentRows } from './chat/ChatView.tsx';
@@ -122,12 +122,12 @@ import { editable, historyMs, holdKeys, releaseSoon, takesNoText, typing } from 
 import { DevicesPage } from './devices/DevicesPage.tsx';
 import { DeviceSettings } from './devices/DeviceSettings.tsx';
 import { DevicesProvider } from './devices/DeviceMark.tsx';
-import { homesOf, offOf as deviceOff, offWhy, olderDevices, olderText, parsePeerKey, peerKey, peerPart, peerProjects, withPeers, type PeerPart, type ProjectHomes } from './devices/sidebar.ts';
+import { homesOf, offOf as deviceOff, offWhy, olderDevices, olderText, parsePeerKey, peerKey, peerPart, peerProjects, withPeers, type PeerPart, type ProjectHomes, type RowDevice } from './devices/sidebar.ts';
 import { mergeBack, peerProjectItems } from './devices/projectMenu.ts';
 import { createPeerData } from './devices/peerData.ts';
 import { withPeerData } from './devices/peerLink.ts';
 import { createPeerCommands, rawId, withWishes, type Wish } from './devices/peerCommands.ts';
-import { itselfText, peerItems } from './devices/peerMenu.ts';
+import { peerItems } from './devices/peerMenu.ts';
 import { usePeerChannel, type PeerChannel } from './devices/channel.ts';
 import { UnityForkDialog } from './devices/UnityForkDialog.tsx';
 import { usePeerNotices } from './devices/PeerNotices.tsx';
@@ -227,6 +227,7 @@ const outbox = remote === null ? null : createOutbox(promptId(), Date.now, keeps
 
 const dragOutWaitMs = 350;
 const commandAnswerMs = 5000;
+const openingMs = 600;
 const frameAheadMs = 1000;
 
 const pageAheadMs = 3000;
@@ -762,7 +763,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
   const [infoSize, setInfoSize] = useState<{ id: number; sessionId: string; size: number | 'unknown' | null } | null>(null);
   const deleteCalls = useRef(0);
   const listShown = useRef(false);
-  const actionResults = useRef(new Map<number, (error: string | null) => void>());
+  const actionResults = useRef(new Map<number, (error: string | null, note?: string) => void>());
   const pathKinds = useRef(new Map<number, (folder: boolean, refused: boolean) => void>());
   const attachWaits = useRef(new Map<number, (answer: Attached) => void>());
   const moveWaits = useRef(new Map<number, (found: PathMoves) => void>());
@@ -1320,7 +1321,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         pathKinds.current.delete(message.id);
       }
       if (message.type === 'session-action-result') {
-        actionResults.current.get(message.id)?.(message.error);
+        actionResults.current.get(message.id)?.(message.error, message.note);
         actionResults.current.delete(message.id);
       }
       if (message.type === 'open-at') setJump({ sessionId: message.sessionId, at: message.at });
@@ -1670,8 +1671,27 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     return { path: file, at, image: false, preview: false, sessionId: session, folder: session === null ? null : (sessionsNow.current.get(session)?.folder ?? null) };
   }
 
-  function runPath(action: 'open' | 'open-in-editor' | 'show-in-explorer', file: string, line: number | null): void {
-    if (showsKind('path-action')) post({ type: 'path-action', id: ++calls.current, action, path: file, line });
+  function askPath({ session, ...ask }: PathAsk, device?: string): Promise<PathDone> {
+    if (frameLink !== null && !showsKind('path-action')) return frameLink.openPath({ ...ask, ...(session === undefined ? {} : { session }) });
+    return new Promise((resolve) => {
+      const id = ++calls.current;
+      actionResults.current.set(id, (error, note) => resolve({ error, ...(note === undefined ? {} : { note }) }));
+      post({ type: 'path-action', id, ...ask, ...(device === undefined || isNetworkPath(ask.path) ? {} : { device, ...(session === undefined ? {} : { session }) }) });
+    });
+  }
+
+  async function pathAction(action: PathAction, file: string, line: number | null, device?: string): Promise<string | null> {
+    const owner = noticeOwner.current;
+    const shown = owner === null ? undefined : sessionsNow.current.get(owner);
+    const asked = askPath({ action, path: file, line, ...(shown === undefined || shown.incognito === true ? {} : { session: shown.sessionId }) }, device);
+    const timer = setTimeout(() => owner !== null && notice(owner, `Opening ${lastPart(file)}…`, undefined, asked), openingMs);
+    const { error, note } = await asked.finally(() => clearTimeout(timer));
+    if (note !== undefined) tellNow.current(null, note);
+    return error;
+  }
+
+  function runPath(action: PathAction, file: string, line: number | null): void {
+    if (opensHere()) void pathAction(action, file, line).then((error) => error !== null && tellNow.current(null, error));
     else setFileMenu(menuOfFile(file));
   }
 
@@ -1880,7 +1900,11 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         const next = stepPreviewHeight(previewHeight, step);
         if (next !== previewHeight) post({ type: 'settings-change', key: 'imagePreviewHeight', value: next });
       },
-      open: (file, line) => (showsKind('path-action') || sessionId === null || neverText(file) ? runPath('open', file, null) : setFileView({ path: file, line: line ?? null, sessionId, menu: menuOfFile(file) })),
+      open: (file, line, folder) => {
+        if (showsKind('path-action') || sessionId === null || folder === true || neverText(file) || isNetworkPath(file)) runPath('open', file, null);
+        else setFileView({ path: file, line: line ?? null, sessionId, menu: menuOfFile(file) });
+      },
+      program: (file) => runPath('open', file, null),
       show: (file) => runPath('show-in-explorer', file, null),
       save: (file) => sessionId !== null && void saveChatFile(sessionId, file).then((error) => error !== null && tellNow.current(sessionId, error)),
       menu: (file, at, kind) => setFileMenu({ path: file, at, ...kind, sessionId, folder: sessionId === null ? null : (sessionsNow.current.get(sessionId)?.folder ?? null) }),
@@ -2398,6 +2422,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     },
     shown: (id) => setSends((current) => (current.some((send) => send.tab === id) ? current.filter((send) => send.tab !== id) : current)),
     menu: (device, session, at) => setMenu({ sessionId: known.sessions.has(peerKey(device, session)) ? peerKey(device, session) : resolveSession(session), tabId: null, at }),
+    openPath: showsKind('path-action') ? (device, ask) => askPath(ask, device) : undefined,
   });
 
   const continueRows = (form: NewSessionState): ListedSession[] => {
@@ -2636,23 +2661,18 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
     [sessionId, signInEntry],
   );
 
-  const pathAction = (action: 'open' | 'open-in-editor' | 'show-in-explorer', file: string, line: number | null): Promise<string | null> =>
-    new Promise((resolve) => {
-      const call = ++calls.current;
-      actionResults.current.set(call, resolve);
-      post({ type: 'path-action', id: call, action, path: file, line });
-    });
-
   const attachPath = (sessionId: string, file: string): void => {
     post({ type: 'attach-mention', sessionId, path: file });
     if (onPhone) setListNote({ text: `“${file.split(/[\\/]/).at(-1) ?? file}” is in the Prompt box now` });
   };
 
+  const apartOff = (device: RowDevice, path: string): { off?: string } => (!device.online ? { off: `${device.name} is offline` } : seenFrom(null, { device: device.id, path }, networks) === null ? { off: `${device.name} does not share this folder with this PC` } : {});
+
   const pathItems = (target: NonNullable<typeof pathMenu>, away = target.sessionId === null ? null : (peers.devices?.of(target.sessionId) ?? null)): MenuItem[][] => [
     [
       { id: 'path.attach', label: 'Attach as context', ...(target.sessionId === null ? { off: 'No Session to attach it to' } : away === null ? {} : deviceOff(away)), run: () => (target.sessionId !== null && attachPath(target.sessionId, target.path), null) },
-      ...(target.folder ? [] : [{ id: 'path.editor', label: 'Open in editor', run: () => pathAction('open-in-editor', target.path, target.line) }]),
-      { id: 'path.explorer', label: 'Show in Explorer', ...(away === null ? {} : { off: itselfText(away.name) }), run: () => pathAction('show-in-explorer', target.path, null) },
+      ...(target.folder ? [] : [{ id: 'path.editor', label: 'Open in editor', run: () => pathAction('open-in-editor', target.path, target.line, away?.id) }]),
+      { id: 'path.explorer', label: 'Show in Explorer', ...(away === null ? {} : apartOff(away, target.path)), run: () => pathAction('show-in-explorer', target.path, null, away?.id) },
       { id: 'path.copy', label: 'Copy path', run: () => (copyText(target.path), null) },
     ],
     ...target.extra.map((group) => group.map(entryItem)),
@@ -2742,7 +2762,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
       peerItems(
         [
           { id: 'open-in-git', label: 'Open in Git', run: () => (post({ type: 'open-remote', device: device.id, view: 'page', page: 'git', folder: path, newTab: false }), null) },
-          { id: 'show-project-in-explorer', label: 'Show in Explorer', run: () => null },
+          { id: 'show-project-in-explorer', label: 'Show in Explorer', ...apartOff(device, path), run: () => pathAction('open', path, null, device.id) },
           { id: 'copy-project-path', label: 'Copy path', run: () => (copyText(path), null) },
         ],
         device,
@@ -2777,11 +2797,13 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
         id: 'show-project-in-explorer',
         label: 'Show in Explorer',
         run: () =>
-          new Promise<string | null>((resolve) => {
-            const call = actionResults.current.size + Date.now();
-            actionResults.current.set(call, resolve);
-            post({ type: 'project-action', id: call, action: 'show-in-explorer', project });
-          }),
+          showsKind('project-action')
+            ? new Promise<string | null>((resolve) => {
+                const call = actionResults.current.size + Date.now();
+                actionResults.current.set(call, resolve);
+                post({ type: 'project-action', id: call, action: 'show-in-explorer', project });
+              })
+            : pathAction('open', project, null),
       },
       { id: 'copy-project-path', label: 'Copy path', run: () => (copyText(project), null) },
     ],
@@ -4197,9 +4219,18 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
           }}
           folder={fileView.menu.folder}
           onSave={() => void saveChatFile(fileView.sessionId, fileView.path).then((error) => error !== null && notice(fileView.sessionId, error))}
+          onOpen={
+            opensHere()
+              ? () => {
+                  setFileView(null);
+                  runPath('open', fileView.path, fileView.line);
+                }
+              : null
+          }
           onNone={() => {
             setFileView(null);
-            setFileMenu(fileView.menu);
+            if (opensHere()) runPath('open', fileView.path, null);
+            else setFileMenu(fileView.menu);
           }}
           onClose={() => setFileView(null)}
         />
@@ -4228,7 +4259,7 @@ export function App({ extensions: entries = [] }: { extensions?: readonly UiExte
             copy: copyText,
             copyFile: (file) => bridge()?.copyFile?.(file) ?? Promise.resolve('Copy needs the Harness window.'),
             show: (file) => pathAction('show-in-explorer', file, null),
-          }, showsKind('path-action') ? null : (awayFrom(devices.state) ?? 'the other PC')))}
+          }, showsKind('path-action') ? null : (awayFrom(devices.state) ?? 'the other PC'), opensHere()))}
           at={fileMenu.at}
           onClose={() => setFileMenu(null)}
         />

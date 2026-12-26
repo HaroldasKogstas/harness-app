@@ -688,6 +688,7 @@ export type UiApi<S = Shared> = {
   openPath(path: string, options?: { editor?: boolean; line?: number }): void;
   showInExplorer(path: string): void;
   opensPaths(): boolean;
+  useOpensFiles(): boolean;
   canCall(action: ActionName<S>): boolean;
 };
 

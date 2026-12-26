@@ -45,7 +45,7 @@ function Lines({ lines, className }: { lines: readonly string[]; className: stri
 
 function SideBlock({ name, note, lines, on, onPick }: { name: string; note: string; lines: readonly string[]; on: boolean; onPick(): void }) {
   return (
-    <button type="button" role="checkbox" aria-checked={on} aria-label={`Use ${name}`} onClick={onPick} className={`block w-full overflow-hidden rounded-lg border text-left ${on ? 'border-acc bg-tint' : 'border-line2 active:bg-hover'}`}>
+    <button type="button" role="checkbox" aria-checked={on} aria-label={`Use ${name}`} onClick={onPick} className={`block w-full overflow-hidden rounded-[3px] text-left ${on ? 'edge' : 'border border-line2 active:bg-hover'}`}>
       <span className="flex h-9 items-center gap-2 px-3 text-sm">
         <span aria-hidden="true" className={`grid size-4.5 flex-none place-items-center rounded-full border ${on ? 'border-acc bg-acc text-on-grad' : 'border-faint'}`}>
           {on && <span className="size-1.5 rounded-full bg-on-grad" />}
@@ -230,10 +230,10 @@ export function Conflict({ region, screen }: ScreenProps<'conflict'>) {
         )}
       </Scroll>
       {loaded !== null && (
-        <Dock className="flex-wrap gap-x-2 gap-y-1.5 px-3 py-2">
+        <Dock className="flex-wrap gap-x-2 gap-y-1.5 p-2">
           {done > 0 ? (
             <>
-              <span className="min-w-0 flex-1 truncate text-md text-muted">{`${done} of ${total} chosen`}</span>
+              <span className="min-w-0 flex-1 truncate pl-1 text-md text-muted">{`${done} of ${total} chosen`}</span>
               <button type="button" className="btn btn-secondary h-11 px-4 text-md" onClick={() => choose(noPicks)}>
                 Clear
               </button>
@@ -243,7 +243,7 @@ export function Conflict({ region, screen }: ScreenProps<'conflict'>) {
             </>
           ) : (
             <>
-              {total > 0 && <span className="basis-full text-sm text-muted">Or take the whole file from</span>}
+              {total > 0 && <span className="basis-full px-1 text-sm text-muted">Or take the whole file from</span>}
               {whole('ours')}
               {whole('theirs')}
             </>

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { noMoves, type PathMoves, type PathStay } from '@harness/protocol/network-paths';
-import { FrameMessage, hostKeyOf, type FrameOpen, type FrameState, type HostKeys, type HostMessage } from '@harness/protocol/remote-frame';
+import { FrameMessage, hostKeyOf, type FrameOpen, type FrameState, type HostKeys, type HostMessage, type PathAsk, type PathDone } from '@harness/protocol/remote-frame';
 import { onNetwork, phoneApp } from '../bridge.ts';
 import { HostStays } from '../PathStays.tsx';
 import { closeAllPopups } from '../popups.ts';
@@ -81,6 +81,7 @@ export function RemoteFrame({
   onTitle,
   onStatus,
   onOpen,
+  onPath,
   onFollow,
   onBack,
   onForward,
@@ -109,6 +110,7 @@ export function RemoteFrame({
   onTitle(title: string, state: FrameState | null, project: string | undefined, session: string | undefined): void;
   onStatus(inHost: boolean): void;
   onOpen(open: FrameOpen): void;
+  onPath?: ((ask: PathAsk) => Promise<PathDone>) | undefined;
   onFollow(session: string): void;
   onBack(): void;
   onForward(): void;
@@ -166,8 +168,8 @@ export function RemoteFrame({
     if (origin !== null) frame.current?.contentWindow?.postMessage(message, origin);
   };
   const typeOver = useTypeOver({ on: typesAhead, active, ready: ready && origin !== null, session: place.session ?? '', device, frame, send });
-  const handlers = useRef({ ask, onTitle, onStatus, onOpen, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible });
-  handlers.current = { ask, onTitle, onStatus, onOpen, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible };
+  const handlers = useRef({ ask, onTitle, onStatus, onOpen, onPath, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible });
+  handlers.current = { ask, onTitle, onStatus, onOpen, onPath, onFollow, onBack, onForward, onMenu, onShown, onClosed, onPressed, onPlaces, onClear, onEnded, keys, hostView, device, typeOver, place, find, placeKey, visible };
   useEffect(() => {
     if (target === loadedFor.current || (kind !== 'form' && (places || !ready) && answer !== null && 'url' in answer)) return;
     loadedFor.current = target;
@@ -263,7 +265,7 @@ export function RemoteFrame({
       const message = parsed.data;
       if (message.type === 'harness-remote-ready') {
         if (sessionStorage.getItem(reloadKey) === origin) sessionStorage.removeItem(reloadKey);
-        own.postMessage({ type: 'harness-host-keys', ...handlers.current.keys, menus: true, back: true } satisfies HostMessage, origin);
+        own.postMessage({ type: 'harness-host-keys', ...handlers.current.keys, menus: true, back: true, opens: handlers.current.onPath !== undefined } satisfies HostMessage, origin);
         own.postMessage({ type: 'harness-host-view', ...handlers.current.hostView.view } satisfies HostMessage, origin);
         if (mover.current.move !== undefined) own.postMessage({ type: 'harness-host-moves', id: 0, moves: [] } satisfies HostMessage, origin);
         if (message.status === true) own.postMessage({ type: 'harness-host-status' } satisfies HostMessage, origin);
@@ -318,6 +320,14 @@ export function RemoteFrame({
           }
           own.postMessage({ type: 'harness-host-moves', id: message.id, moves: found.moves } satisfies HostMessage, origin);
         });
+      }
+      else if (message.type === 'harness-remote-path') {
+        const { id, type: _type, ...ask } = message;
+        const { onPath, visible } = handlers.current;
+        const done = visible && document.activeElement === frame.current ? onPath?.(ask) : undefined;
+        void (done ?? Promise.resolve({ error: 'The file did not open. Click it again.' }))
+          .catch((error: unknown): PathDone => ({ error: String(error) }))
+          .then((answer) => own.postMessage({ type: 'harness-host-path', id, ...answer } satisfies HostMessage, origin));
       }
       else if (message.type === 'harness-remote-follow') handlers.current.onFollow(message.session);
       else if (message.type === 'harness-remote-key') {

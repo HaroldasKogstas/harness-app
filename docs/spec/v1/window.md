@@ -1212,7 +1212,7 @@ A file link, a file reference, or an image preview in the chat view opens the fi
 | Show in Explorer | Opens Explorer with the file or folder selected, in front, near the pointer ([Explorer windows](architecture.md)) |
 | Copy path | Copies the full path |
 
-For a folder, the menu has no "Open in editor".
+For a folder, the menu has no "Open in editor". For a file or a folder of another PC, "Open in editor" and "Show in Explorer" work through a shared folder of that PC ([Network paths](devices.md#network-paths)).
 
 The core action `openPathMenu(path, { line, sessionId, at })` of the contract opens it, for the core and for Extensions. "Attach as context" goes to the Draft of that Session. The `riderPath` setting holds the Rider path; `null` (the default) means the newest `rider64.exe` in the JetBrains folders of Program Files and of Toolbox, by the version in its `product-info.json`.
 

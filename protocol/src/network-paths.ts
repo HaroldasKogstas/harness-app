@@ -29,6 +29,10 @@ export const PathPlace = z.object({ device: DeviceId.nullable(), folder: z.strin
 
 export type PathPlace = z.infer<typeof PathPlace>;
 
+export const PathAction = z.enum(['open-in-editor', 'show-in-explorer', 'open']);
+
+export type PathAction = z.infer<typeof PathAction>;
+
 export type PathMove = { index: number; path: string; to: string };
 
 export type PathStay = { path: string; file: string; folder: boolean };
@@ -87,18 +91,23 @@ export function homeOf(text: string, { own, drives, pcs }: Networks): FolderHome
   return home === undefined || more !== undefined ? { device: null, path: text } : home;
 }
 
+export type OnDrive = { path: string; target: string };
+
+export function onDrive(shared: string, { drives, pcs }: Networks): OnDrive | null {
+  const [drive] = drives
+    .flatMap(({ letter, target }) => {
+      const named = byComputer(target, pcs);
+      const rest = restIn(named, shared);
+      return rest === null ? [] : [{ path: `${letter}:${rest === '' ? '\\' : rest}`, target: `${base(target)}${rest}`, length: named.length }];
+    })
+    .sort((a, b) => b.length - a.length);
+  return drive === undefined ? null : { path: drive.path, target: drive.target };
+}
+
 export function seenFrom(device: string | null, home: FolderHome, networks: Networks): string | null {
   if (device === home.device) return home.path;
   const shared = sharedPathOf(home.path, home.device === null ? networks.own : (networks.pcs.find((pc) => pc.device === home.device)?.network ?? null));
-  if (shared === null || device !== null) return shared;
-  const [drive] = networks.drives
-    .map(({ letter, target }) => ({ letter, target: byComputer(target, networks.pcs) }))
-    .flatMap(({ letter, target }) => {
-      const rest = restIn(target, shared);
-      return rest === null ? [] : [{ path: `${letter}:${rest === '' ? '\\' : rest}`, length: target.length }];
-    })
-    .sort((a, b) => b.length - a.length);
-  return drive?.path ?? shared;
+  return shared === null || device !== null ? shared : (onDrive(shared, networks)?.path ?? shared);
 }
 
 export const withPlaces = (projects: readonly OwnProject[], networks: Networks): OwnProject[] =>

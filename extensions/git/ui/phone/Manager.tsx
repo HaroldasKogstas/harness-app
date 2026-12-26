@@ -101,7 +101,7 @@ export function Manager({ region, scan, onClose }: { region: RegionProps; scan: 
   const scanning = data == null || !data.done;
   return (
     <api.Sheet full label="Repository manager" onClose={onClose}>
-      <div className="flex items-center gap-1 pr-1 pb-2 pl-3">
+      <div className="flex items-center gap-1 pr-1 pb-2 pl-2">
         <label className="sheet-find min-w-0 flex-1">
           <SidebarIcon name="search" className="text-faint" />
           <input aria-label="Find a repository" placeholder="Find a repository" autoCapitalize="none" autoCorrect="off" enterKeyHint="search" value={filter} onChange={(event) => setFilter(event.target.value)} />

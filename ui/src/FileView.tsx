@@ -6,6 +6,7 @@ import { chatFileUrl } from './chat/TurnFiles.tsx';
 import { Dialog } from './Dialog.tsx';
 import { relativePath } from './fileMenu.ts';
 import { PathText } from './PathText.tsx';
+import { noFileText } from './remote/access.ts';
 import { Wait } from './Wait.tsx';
 
 export type ShownFile = { path: string; line: number | null; sessionId: string };
@@ -47,10 +48,13 @@ export function asSnippet(text: string, path: string): string {
   return `${fence}${ext === '' ? 'text' : ext}\n${text.replace(/\r\n/g, '\n').replace(/\n$/, '')}\n${fence}`;
 }
 
-async function readFile({ path, sessionId }: ShownFile): Promise<{ text: string; size: number } | 'gone' | null> {
+type Refused = 'gone' | 'closed';
+
+async function readFile({ path, sessionId }: ShownFile): Promise<{ text: string; size: number } | Refused | null> {
   const answer = await fetch(chatFileUrl(sessionId, path), { headers: { Range: `bytes=0-${fileViewMax - 1}` } });
   if (answer.status === 416) return { text: '', size: 0 };
   if (answer.status === 404) return 'gone';
+  if (answer.status === 403) return 'closed';
   if (!answer.ok) return null;
   const bytes = new Uint8Array(await answer.arrayBuffer());
   const text = fileText(bytes);
@@ -61,18 +65,18 @@ export async function saveChatFile(sessionId: string, path: string): Promise<str
   const src = chatFileUrl(sessionId, path);
   const answer = await fetch(src, { headers: { Range: 'bytes=0-0' } }).catch(() => null);
   if (answer?.ok === true) return saveFile(src, path), null;
-  return answer === null ? 'The PC does not answer. The file is not saved.' : answer.status === 413 ? 'A file over 50 MB cannot be saved here.' : 'The file is not there, or this window may not read it.';
+  return answer === null ? 'The PC does not answer. The file is not saved.' : answer.status === 413 ? 'A file over 50 MB cannot be saved here.' : answer.status === 403 ? noFileText() : 'The file is not there, or this window may not read it.';
 }
 
 const kb = (bytes: number): string => `${Math.ceil(bytes / 1024).toLocaleString('en-US')} KB`;
 
-export function FileView({ file, folder, onSave, onAttach, onNone, onClose }: { file: ShownFile; folder: string | null; onSave(): void; onAttach(): void; onNone(): void; onClose(): void }) {
+export function FileView({ file, folder, onOpen, onSave, onAttach, onNone, onClose }: { file: ShownFile; folder: string | null; onOpen: (() => void) | null; onSave(): void; onAttach(): void; onNone(): void; onClose(): void }) {
   const [read, setRead] = useState<{ text: string; size: number } | null>(null);
   const [count, setCount] = useState(Math.max(firstLines, (file.line ?? 0) + 500));
   const shown = useMemo(() => (read === null ? null : linesOf(read.text, count)), [read, count]);
   const relative = relativePath(file.path, folder);
   const [late, setLate] = useState(false);
-  const [gone, setGone] = useState(false);
+  const [refused, setRefused] = useState<Refused | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
   useEffect(() => {
@@ -84,7 +88,7 @@ export function FileView({ file, folder, onSave, onAttach, onNone, onClose }: { 
         if (!on) return;
         if (found === null) return onNone();
         setLate(true);
-        if (found === 'gone') setGone(true);
+        if (typeof found === 'string') setRefused(found);
         else setRead(found);
       });
     return () => {
@@ -100,7 +104,7 @@ export function FileView({ file, folder, onSave, onAttach, onNone, onClose }: { 
     placed.current = true;
   }, [shown]);
   if (read === null && !late) return null;
-  if (gone)
+  if (refused !== null)
     return (
       <Dialog
         title={file.path.split(/[\\/]/).at(-1) ?? file.path}
@@ -114,7 +118,7 @@ export function FileView({ file, folder, onSave, onAttach, onNone, onClose }: { 
         <p className="font-mono text-sm text-faint [overflow-wrap:anywhere]">
           <PathText text={file.path} />
         </p>
-        <p>The file is not there any more.</p>
+        <p>{refused === 'gone' ? 'The file is not there any more.' : noFileText()}</p>
       </Dialog>
     );
   return (
@@ -124,6 +128,11 @@ export function FileView({ file, folder, onSave, onAttach, onNone, onClose }: { 
       onClose={onClose}
       footer={
         <>
+          {onOpen !== null && (
+            <button type="button" onClick={onOpen} className="btn btn-secondary h-7 px-3">
+              Open
+            </button>
+          )}
           <button type="button" onClick={onSave} className="btn btn-secondary h-7 px-3">
             Save file
           </button>

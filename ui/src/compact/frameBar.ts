@@ -44,6 +44,8 @@ export const lineWords = kept<string | null>(null);
 
 export const hostTakesBack = kept<boolean | null>(null);
 
+export const hostOpensFiles = kept(false);
+
 export const frameDepth = kept(0);
 
 const popEvent = 'harness-frame-pop';

@@ -9,6 +9,7 @@ The Android app shows the UI of a PC of the user on his phone. It is a thin shel
 - Min SDK 30 (Android 11), target SDK 34.
 - Permissions: `INTERNET`, `REQUEST_INSTALL_PACKAGES`, `USE_BIOMETRIC`, and for the Alerts and the files `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `ACCESS_NETWORK_STATE` (ask again as soon as the network is back), and `WAKE_LOCK` (only while a file job runs). `MANAGE_EXTERNAL_STORAGE` is for [Files for my PCs](#files-for-my-pcs): the user gives it on a page of Android, never at the install. No camera permission: a photo goes through the camera app.
 - No cleartext traffic, no backup, no cloud transfer of the app data, no screenshot in the recent apps list (Android 13 and later).
+- The screens that the app draws itself (the setup, the PC screen, the menu, and the dialogs) have the [style](window.md#style) of the window: its colors, corners of 3 dp, and the accent gradient on the main button.
 
 ## Pairing
 

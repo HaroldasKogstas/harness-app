@@ -218,6 +218,19 @@ test('the remove plan of a worktree names its changes, a remove without force ke
   await expect(worktree.worktreeRemove({ repo: id, path: repo, force: true })).rejects.toThrow('The main worktree cannot be removed.');
 });
 
+test('a remove takes the whole folder of a worktree, also with a file whose path is longer than 260 characters', async () => {
+  const { repo, id, root, worktree } = fixture();
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'node_modules/\n');
+  const folder = path.join(root, 'repo-deep');
+  await worktree.worktreeAdd({ repo: id, folder, branch: 'deep', create: true, from: 'HEAD' });
+  const deep = path.join(folder, 'node_modules', ...Array<string>(4).fill('a'.repeat(60)));
+  fs.mkdirSync(deep, { recursive: true });
+  fs.writeFileSync(path.join(deep, 'index.js'), 'made up\n');
+  expect(deep.length).toBeGreaterThan(260);
+  expect(await worktree.worktreeRemove({ repo: id, path: folder, force: false })).toMatchObject({ gone: true, operation: { state: 'done' } });
+  expect(fs.existsSync(folder)).toBe(false);
+});
+
 test('a worktree whose folder a program holds is gone for git after a remove, and its Repo tab closes', async () => {
   const { id, git, repo, root, worktree, closed } = fixture();
   const folder = path.join(root, 'repo-held');

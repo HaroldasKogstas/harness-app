@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { ownPathOf, sharedPathOf, type PcNetwork } from '@harness/protocol/network-paths';
+import { homeOf, ownPathOf, sharedPathOf, type Networks, type OnDrive, type PcNetwork } from '@harness/protocol/network-paths';
 
 export type NetworkPeer = { device: string; name: string; network: PcNetwork; origin: string | null; online: boolean };
 
@@ -84,12 +84,17 @@ export function createLane(options: LaneOptions = {}): Lane {
 
 export type FileFacts = { size: number; mtimeMs: number; file: boolean; folder: boolean };
 
-export type FileReads = { stat(file: string): Promise<FileFacts>; read(file: string, signal: AbortSignal): Promise<Buffer>; real(file: string): Promise<string> };
+export type FileReads = { stat(file: string): Promise<FileFacts>; open(file: string): Promise<FileFacts>; read(file: string, signal: AbortSignal): Promise<Buffer>; real(file: string): Promise<string> };
 
 export const diskReads: FileReads = {
   stat: async (file) => {
     const found = await fs.promises.stat(file);
     return { size: found.size, mtimeMs: found.mtimeMs, file: found.isFile(), folder: found.isDirectory() };
+  },
+  open: async (file) => {
+    const facts = await diskReads.stat(file);
+    await (await (facts.folder ? fs.promises.opendir(file) : fs.promises.open(file, 'r'))).close();
+    return facts;
   },
   read: (file, signal) => fs.promises.readFile(file, { signal }),
   real: (file) => fs.promises.realpath(file),
@@ -97,19 +102,25 @@ export const diskReads: FileReads = {
 
 export const provenName = (computer: string, origin: string | null): boolean => origin !== null && new URL(origin).hostname.split('.')[0]?.toLowerCase() === computer;
 
+export type NetworkTarget = { path: string; real: string; folder: boolean };
+
 export type NetworkFiles = {
   names(): string;
   home(text: string): string | null;
   peer(text: string): NetworkPeer | null;
   there(device: string, file: string): string | null;
   stat(text: string): Promise<FileFacts | null>;
+  open(text: string): Promise<NetworkTarget | null>;
   read(text: string): Promise<Buffer | null>;
-  real(text: string): Promise<string | null>;
 };
 
 const readMs = 20_000;
 
-export function createNetworkFiles(options: { own(): PcNetwork | null; peers(): readonly NetworkPeer[]; proven?: typeof provenName; lane?: Lane; reads?: FileReads }): NetworkFiles {
+const openMs = 10_000;
+
+const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
+
+export function createNetworkFiles(options: { own(): PcNetwork | null; peers(): readonly NetworkPeer[]; drive?(text: string): OnDrive | null; proven?: typeof provenName; lane?: Lane; reads?: FileReads }): NetworkFiles {
   const lane = options.lane ?? createLane();
   const proven = options.proven ?? provenName;
   const reads = options.reads ?? diskReads;
@@ -118,26 +129,37 @@ export function createNetworkFiles(options: { own(): PcNetwork | null; peers(): 
     const named = options.peers().filter(({ network, origin }) => network.computer !== own && proven(network.computer, origin) && ownPathOf(text, network) !== null);
     return named.length === 1 ? (named[0] ?? null) : null;
   };
-  const run = <T>(text: string, work: (signal: AbortSignal) => Promise<T>, limitMs?: number): Promise<T | null> => {
+  const through = async <T>(text: string, work: (file: string) => Promise<T>): Promise<T> => {
+    const drive = options.drive?.(text) ?? null;
+    if (drive === null) return work(text);
+    try {
+      return await work(drive.path);
+    } catch (error) {
+      const connected = !missing(error) || (await reads.stat(drive.path.slice(0, 3)).then(() => true, (fault) => !missing(fault)));
+      if (connected) throw error;
+      return work(drive.target);
+    }
+  };
+  const run = <T>(text: string, work: (file: string, signal: AbortSignal) => Promise<T>, limitMs?: number): Promise<T | null> => {
     const found = peer(text);
-    return found?.online === true ? lane(found.network.computer, work, limitMs) : Promise.resolve(null);
+    return found?.online === true ? lane(found.network.computer, (signal) => through(text, (file) => work(file, signal)), limitMs) : Promise.resolve(null);
   };
   return {
     names: () => [options.own(), ...options.peers().map(({ network }) => network)].map((network) => network?.computer).join('|'),
     home: (text) => ownPathOf(text, options.own()),
     peer,
     there: (device, file) => sharedPathOf(file, options.peers().find((item) => item.device === device)?.network ?? null),
-    stat: (text) => run(text, () => reads.stat(text)),
-    read: (text) => run(text, (signal) => reads.read(text, signal), readMs),
-    real: (text) => run(text, () => reads.real(text)),
+    stat: (text) => run(text, reads.stat),
+    open: (text) => run(text, async (file) => ({ folder: (await reads.open(file)).folder, path: file, real: await reads.real(file).catch(() => '') }), openMs),
+    read: (text) => run(text, reads.read, readMs),
   };
 }
 
-export function testReads(networks: () => readonly PcNetwork[]): FileReads {
+export function testReads(networks: () => Networks): FileReads {
   const real = (file: string): string => {
-    const found = networks().map((network) => ownPathOf(file, network)).find((item) => item !== null);
-    if (found == null) throw Object.assign(new Error('A test instance opens no network path.'), { code: 'UNKNOWN' });
-    return found;
+    const home = homeOf(file, networks());
+    if (home.device === null) throw Object.assign(new Error('A test instance opens no network path.'), { code: 'UNKNOWN' });
+    return home.path;
   };
-  return { stat: async (file) => diskReads.stat(real(file)), read: async (file, signal) => diskReads.read(real(file), signal), real: async (file) => (await diskReads.stat(real(file)), file) };
+  return { stat: async (file) => diskReads.stat(real(file)), open: async (file) => diskReads.open(real(file)), read: async (file, signal) => diskReads.read(real(file), signal), real: async (file) => (await diskReads.stat(real(file)), file) };
 }

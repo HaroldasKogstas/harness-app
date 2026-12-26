@@ -408,7 +408,8 @@ A remote window can name a file or a folder in a client message, in an Extension
 
 | Table | Fields | Rule |
 |---|---|---|
-| Read | The files and folders that a handler reads, writes, lists, or probes: `/attachment`, `/chat-file`, `/path-preview`, the file parts of a Draft, the places of the Git page actions (such as save, clone, init, worktree, patch, and the commit template), and the sound folders of the Inbox | The full rule, also with `control` |
+| Read | The files and folders that a handler reads, writes, lists, or probes: `/attachment`, the file parts of a Draft, the places of the Git page actions (such as save, clone, init, worktree, patch, and the commit template), and the sound folders of the Inbox | The full rule, also with `control` |
+| Session file | A file that a Session names: `/chat-file`, `/path-preview`, and the file of "Attach as context" | With no `control`, the full rule. With `control`, the rule of a Session file. |
 | Place | The folder of a new Session, also when the form reads its facts (git or not, the worktrees, the defaults), of launch options, of an added directory, of a move, of a Terminal, and of a Start command; the Project keys; and the three folder keys of a page state (`folder`, `worktreeFolder`, `extraFolders`) | With no `control`, the full rule. With `control`, the form, a real drive path, and no closed place. |
 | Repos | The Repo of each Git page action and watch, and `folder` of `/git-blob` | The Repo rule |
 | Inner | A path inside the Repo | The inner form. For the files of a commit, the history of a folder, and the update of the submodules, an empty path means the Repo itself. |
@@ -425,12 +426,19 @@ A remote window can name a file or a folder in a client message, in an Extension
 - **Open places:** the attachments folder of the data folder, and `%TEMP%\claude`.
 - **Closed places:** the data folder, the Claude folder, and the `AppData` folder of the home folder.
 - **Real path:** the rule walks each part from the drive root with `lstat` and `readlink`, with no `realpath`. Each link target must pass the form, so a junction to a network path never reaches a file system call. At most 40 links. A missing part ends the walk: the rest is new.
+- **Rule of a Session file** (user feedback, 2026-12-25: a link to a note in the Claude folder did not open on the other PC). A reply often names a file outside the Projects. With `control`, an agent can read that file for the same Device anyway, so the window gets it too. The form, the denied names, and the real path count as in the full rule. A place where keys can be stays closed:
+  - the data folder;
+  - the Claude folder, except its `projects` folder and each `.md` and `.txt` file;
+  - the `AppData` folder, except `%TEMP%`;
+  - each file and each folder of the home folder with a name that starts with a dot.
+
+  `/chat-file` also needs a reply that names the file ([Untrusted Session text](architecture.md#untrusted-session-text)).
 - **Repo rule:** `git rev-parse --show-toplevel`, with fsmonitor off and a 10 second limit, gives the top of the Repo. The answer is cached for 10 seconds, for at most 500 folders. The top must pass the form. It must not be a drive root, the home folder, or a parent of the home folder, and it must not be inside a closed place. Then the folder passes the full rule, or it is the top of a bigger Repo that holds a Project. A folder that is not in a Repo gets the full rule.
 - **Inner form:** a relative path of at most 1000 characters, with no leading slash, no `..`, no denied name, no 8.3 name, no device name, no part that ends with a dot or a space, no `"*<>?|:`, and no control character.
 - **URL form:** an `https`, `http`, `ssh`, or `git` URL with a host that does not start with `-`, or the form `user@host:path`. No `::` (the transports `ext::` and `fd::`), no white space, no backslash, and no `-` at the start. So a remote window cannot give a relative submodule URL.
 - **Bare Repos:** the Git page refuses a bare Repo, because each git call has `safe.bareRepository=explicit` ([Git page](git.md)). So no `.git` folder that a remote window names runs a hook.
 - **Walk test:** `tools/device-path-tables.test.ts` reads the schema of each client message, Extension action, and keyed watch. Each field with a place-like name is in a table, or in the exemption list with its reason.
-- A refused message gets `remote-refused` with "<name of the home Device> shares only the files of its Projects." A refused route gets 403.
+- A refused message gets `remote-refused` with "<name of the home Device> shares only the files of its Projects." For a Session file with `control`, the text is "<name of the home Device> keeps this file closed for other Devices, because keys can be in its folder." A refused route gets 403, and the page shows the same two texts.
 
 ### Network paths
 
@@ -441,10 +449,18 @@ A PC can share a folder in Windows. When `desk-pc` shares `C:\work` as `work`, i
 3. **A read** is a picture preview, Open, or a look at a file of a PC that did not answer the question. The engine server reads a network path only when all of this is true: exactly one paired PC has the computer name of the path, that PC is online, the name is the first part of its tailnet address, and one of its shared folders holds the file. It refuses each other network path before a file system call. A path with `..`, an IP address, `localhost`, `pipe`, `mailslot`, and a share with `$` never pass.
 4. **A network path of this PC** is a file of this PC. The engine server finds the local path in its own list and reads the file there, so Windows signs in to nothing.
 5. **One read at a time,** for all PCs together, because a PC that is gone blocks a file thread of Node. The limits are in [Limits](#limits). A PC that fails rests for some minutes, because some wrong sign-ins can lock an account of Windows.
+   - **Through the drive:** when a network drive of this PC holds the file, each read goes through its letter (`Q:\...`), not through the computer name. Windows has signed in to the drive already. A first sign-in by name took 4.7 seconds on a real PC, and through the drive 0.07 seconds.
+   - A drive that Windows did not connect yet, such as after a restart, has no root folder. Then the read uses the address that the drive names. A missing file and a refused sign-in get no second sign-in.
 6. **A remote window** can read a network path only with `/path-preview`, only of the PC that shows the window, and only when it does not come through a third PC. In each other field and route, a network path fails the form.
 7. **A frame that asks for paths** ([Frame messages](remote-window.md#frame-messages)) gets an answer only while its Tab is active and it has the keyboard, one question at a time. The answer holds only the paths that change. It does not say which other files this PC has.
 8. **The home of a folder** (`homeOf`): a path on a network drive, or a network path of a paired PC, is a folder of that PC. The rule needs the proof of point 3: exactly one paired PC has the name, and one of its shared folders holds the path. Here the name can be the computer name, the full tailnet name (`desk-pc.demo-net.ts.net`), or a tailnet address (`100.64.0.1`) of that PC, because Windows can map a drive to each of them. The engine server gets the addresses from `tailscale status`, one time for each paired PC. The rule only compares texts and opens no file. The New Session form ([A folder on a drive of another PC](window.md#new-session-on-another-pc)), the tool `new_session`, and the joined Projects use it.
-9. **Nothing in Windows changes:** the Harness makes no shared folder, changes no right, and keeps no password. The rights of Windows decide who can open a file in a shared folder.
+9. **A file of another PC opens on the PC where you sit.** The window asks its own engine server (`path-action` with the Device and the Session of the file):
+   - The engine server looks for the file through the shared folders of that PC, with the proof of point 3. It also tries to open the file, because Windows can show a file and refuse to open it.
+   - Then a program opens the same path: with the drive letter of this PC, such as `Q:\work\demo\plan.md`, else the network path. So a program on this PC works on the real file.
+   - When the shared folders do not give the file, it gets the file with `/chat-file` from the other PC and opens a copy in `%TEMP%\harness-opened`. The copy is read-only, so you do not change the copy by mistake. A notice says so: "desk-pc does not share this folder with this PC, so this is a read-only copy." So a copy needs a reply that names the file, and the path rule of the other PC.
+   - "Show in Explorer" and a folder need a shared folder. A file of an incognito Session never comes as a copy.
+   - A program or a script shows in Explorer and does not start, as for a file of this PC.
+10. **Nothing in Windows changes:** the Harness makes no shared folder, changes no right, and keeps no password. The rights of Windows decide who can open a file in a shared folder.
 
 ## Limits
 
@@ -461,7 +477,8 @@ A PC can share a folder in Windows. When `desk-pc` shares `C:\work` as `work`, i
 | Wrong proofs of an offer | 5 |
 | Used nonces of signed requests | 100,000, each kept for 5 minutes (a copy of many small files uses 1 or 2 for each file) |
 | Clock difference of a signed request | 120 seconds |
-| A read of a network path | One at a time; 3 seconds, and 20 seconds for the content of a picture; at most 5 seconds in the queue. A PC that fails rests for 1 minute, then 5, then 15. |
+| A read of a network path | One at a time; 3 seconds, 10 seconds for a file that you open, and 20 seconds for the content of a picture; at most 5 seconds in the queue. A PC that fails rests for 1 minute, then 5, then 15. |
+| A read-only copy of a file of another PC | 50 MB, in 120 seconds. The next copy removes each copy that is older than 7 days. |
 | Paths that one change of a text can change | 40, in a text of at most 200,000 characters |
 | Shared folders that a PC tells | 50 |
 | Open tickets | 200, each for 60 seconds |
@@ -499,7 +516,8 @@ The engine server reads each answer as a stream and stops at the limit, so a bad
 | Another user of the tailnet | The owner check of `Tailscale-User-Login`. The hello probe goes only to peers of the same user. |
 | A local process sends Tailscale headers | The headers are never a proof. |
 | A paired Device takes more than its shares | The access tables for each message, route, setting, action, field, and named data. A new message kind has no default. The shares change only at the Device itself. 4409 at each change. One hop, with the shares of both Devices. |
-| A paired Device reads files outside the Projects, sends the NTLM hash through a UNC path, or writes a git hook | The path rule: the form before any file system call, the denied names, the closed places, and the real path. |
+| A paired Device reads files outside the Projects, sends the NTLM hash through a UNC path, or writes a git hook | The path rule: the form before any file system call, the denied names, the closed places, and the real path. With `control`, a file that a Session names can be outside the Projects, but not in a place where keys can be. |
+| A page of another PC opens files or starts programs on this PC | This PC opens a file only for the frame that shows and has the keyboard, and only a file of the PC of that frame. A program or a script shows in Explorer and does not start. |
 | A text of a stranger, such as a reply or a pasted page, names a network path, so Windows signs in to the computer of the stranger | [Network paths](#network-paths): a read goes only to a paired PC that is online, with its proven name, and only into a folder that this paired PC shares. |
 | A paired PC claims the computer name of another computer | The name must be the first part of its tailnet address. Two paired PCs with one name get no read. |
 | A paired Device runs a program through git (`ext::` or an option-like value) | The URL form. The Git page puts each client value after `--end-of-options` and refuses a bare Repo ([Git page](git.md)). |

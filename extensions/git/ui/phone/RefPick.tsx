@@ -36,8 +36,8 @@ export function RefPick({ api, id, label, value, options, onChange, free = false
             {matches.slice(0, shownMost).map((option) => (
               <api.SheetRow key={option.value} role="option" checked={option.value === value} label={option.label} onSelect={() => pick(option.value)} />
             ))}
-            {matches.length > shownMost && <p className="sheet-heading">{`${matches.length - shownMost} more. Type to find one.`}</p>}
-            {matches.length === 0 && !free && <p className="sheet-heading">No match</p>}
+            {matches.length > shownMost && <p className="sheet-empty">{`${matches.length - shownMost} more. Type to find one.`}</p>}
+            {matches.length === 0 && !free && <p className="sheet-empty">No match</p>}
           </div>
         </api.Sheet>
       )}

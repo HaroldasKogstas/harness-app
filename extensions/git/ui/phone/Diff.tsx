@@ -58,7 +58,7 @@ function HunkBar({ diff, hunk, tall = false, children }: { diff: LoadedDiff; hun
   );
 }
 
-const textButton = 'h-11 flex-none rounded-lg px-3 text-sm font-semibold active:bg-hover';
+const textButton = 'h-11 flex-none rounded-[3px] px-3 text-sm font-semibold active:bg-hover';
 
 function DiffFrame({ region, file, sub, before, after, onStep, options, menu, error, onAgain, waiting, dock, children, diffKey }: { region: RegionProps; file: Changed; sub: string; before: Changed | undefined; after: Changed | undefined; onStep(to: Changed | undefined): void; options: DiffOptions; menu: MenuEntry[][]; error: string | null; onAgain?(): void; waiting: boolean; dock?: ReactNode; children: ReactNode; diffKey: string }) {
   const { api } = region;
@@ -239,7 +239,7 @@ export function LocalFile({ region, screen }: ScreenProps<'local'>) {
       )}
     </Dock>
   ) : picked.size > 0 ? (
-      <Dock testId="phone-lines" className="gap-2 py-2 pr-3 pl-1">
+      <Dock testId="phone-lines" className="gap-2 py-2 pr-2 pl-1">
         <RowButton label="Clear the selection" onClick={() => lines.selection?.onChange(new Set())}>
           <Glyph name="x" />
         </RowButton>

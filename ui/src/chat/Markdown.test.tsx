@@ -162,7 +162,7 @@ test('a Read result that starts or ends with a system reminder gives the reminde
 
 test('a bare path keeps the backslash before a folder such as .demo, and is a link', () => {
   const path = 'C:\\work\\.demo\\notes.md';
-  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), program: vi.fn(), show: vi.fn(), menu: vi.fn() };
   render(
     <ChatContext value={{ ...noChat, files }}>
       <Markdown text={`The notes are in ${path}.`} links={{ [path]: { path, exists: true } }} />
@@ -173,7 +173,7 @@ test('a bare path keeps the backslash before a folder such as .demo, and is a li
 
 test('the name of a picture in the text is a link to its file', () => {
   const path = 'C:\\work\\demo\\docs\\clock.png';
-  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  const files = { previewHeight: 0, resize: vi.fn(), open: vi.fn(), program: vi.fn(), show: vi.fn(), menu: vi.fn() };
   render(
     <ChatContext value={{ ...noChat, files }}>
       <Markdown text="![The clock](docs/clock.png) and ![Gone](docs/gone.png)" links={{ 'docs/clock.png': { path, exists: true } }} />

@@ -4,7 +4,7 @@ import type { DeviceSummary } from '@harness/protocol/devices';
 import type { KeyRow } from '@harness/protocol/keys';
 import type { PathMoves } from '@harness/protocol/network-paths';
 import { awayForm, newSessionStateOf } from '@harness/protocol/launch';
-import { hostKeys, joinedPages, pageIdOf, targetOf, type FrameOpen, type FrameState } from '@harness/protocol/remote-frame';
+import { hostKeys, joinedPages, pageIdOf, targetOf, type FrameOpen, type FrameState, type PathAsk, type PathDone } from '@harness/protocol/remote-frame';
 import { placeless, remotePage, remoteTabOf, type RemoteTabState, type Tab } from '@harness/protocol/tabs';
 import { noName } from '../chat/sends.ts';
 import { DeviceIcon } from '../devices/icons.tsx';
@@ -60,6 +60,7 @@ export type RemoteHost = {
   menu(device: string, session: string, at: { x: number; y: number }): void;
   here: string;
   move(state: RemoteTabState, text: string): Promise<PathMoves>;
+  openPath: ((device: string, ask: PathAsk) => Promise<PathDone>) | undefined;
   found(device: string, session: string): FoundText | undefined;
   sent(tab: string): ReactNode;
   shown(tab: string): void;
@@ -71,6 +72,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
   const [spare, setSpare] = useState<{ device: string; session?: string } | null>(null);
   const loadedSpare = useRef<object | null>(null);
   const [ownLines, setOwnLines] = useState<ReadonlySet<string>>(new Set());
+  const { openPath } = host;
   const waits = useRef(new Map<number, (answer: FrameUrl) => void>());
   const count = useRef(0);
   const slots = useRef<Slot[]>([]);
@@ -202,6 +204,7 @@ export function useRemoteTabs(post: (message: ClientMessage) => void, rows: read
           if (bare !== state || (title !== '' && title !== state.title) || project !== state.project) tell({ type: 'tab-page-state', tab, page: remotePage, state: { ...bare, ...(title === '' ? {} : { title }), project } });
         }}
         onOpen={(open) => leave(tab === null ? null : openFrom(state, open))}
+        onPath={openPath === undefined ? undefined : (ask) => openPath(state.device, ask)}
         onClosed={() => tell(tab === null ? null : { type: 'tab-close', tab })}
         onPressed={() => tab === null || active || host.activate(tab)}
         onBack={() => leave(tab === null ? null : { type: 'history', to: 'back', tab }, historyMs)}

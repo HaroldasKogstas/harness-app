@@ -204,10 +204,12 @@ export function ChatHeader({ sessionId, name, header, view, onView, onFind, onBr
 }
 
 function FirstRow({ header }: { header: Header }) {
-  const parts = ['Session start', ...(header.start === null ? [] : [formatStart(header.start)]), originText(header.origin, header.version)];
+  const start = ['Session start', ...(header.start === null ? [] : [formatStart(header.start)])];
   return (
     <p data-testid="first-row" className="self-center font-mono text-sm text-faint">
-      {parts.join(' · ')}
+      {start.join(' · ')}
+      <span className="in-data-phone:hidden"> · </span>
+      <span className="in-data-phone:block">{originText(header.origin, header.version)}</span>
     </p>
   );
 }

@@ -1,8 +1,10 @@
 import type { ClientMessage, ServerMessage } from '@harness/protocol';
 import type { RemoteWindowView } from '@harness/protocol/devices';
+import { closedFileText, filesText } from '@harness/protocol/devices';
 import { accessOf, allows, extensionAccess, mayGiveAdmin, remoteAccess, settingAccess } from '@harness/protocol/remote-access';
 import type { PageKey } from '@harness/protocol/settings';
 import { remote } from '../bridge.ts';
+import { hostOpensFiles } from '../compact/frameBar.ts';
 import type { MenuItem } from '../sessionMenu.ts';
 import { hearsClock } from './pageClock.ts';
 
@@ -38,6 +40,15 @@ export function showsKind(type: ClientMessage['type']): boolean {
   return view === null ? access !== 'never' : allows(access, view.shares);
 }
 
+export const opensHere = (): boolean => showsKind('path-action') || hostOpensFiles.get();
+
+export function useOpensHere(): boolean {
+  const inHost = hostOpensFiles.use();
+  return showsKind('path-action') || inHost;
+}
+
+export const noFileText = (): string => (view?.shares.control === true ? closedFileText : filesText)(homeName() ?? 'The other PC');
+
 export function maySet(key: PageKey): boolean {
   if (remote === null) return true;
   const access = settingAccess[key] ?? remoteAccess['settings-change'];
@@ -60,7 +71,7 @@ export const showsAction = (extension: string, action: string): boolean => mayRu
 const itemKinds: Readonly<Record<string, ClientMessage['type']>> = {
   'show-in-explorer': 'session-action',
   'open-in-app': 'session-action',
-  'show-project-in-explorer': 'project-action',
+  'show-project-in-explorer': 'path-action',
   'path.editor': 'path-action',
   'path.explorer': 'path-action',
   'file.open': 'path-action',
@@ -83,7 +94,7 @@ export function shownItems(groups: MenuItem[][]): MenuItem[][] {
   const keep = (items: MenuItem[]): MenuItem[] =>
     items.flatMap((item) => {
       const kind = itemKinds[item.id];
-      if (kind !== undefined && !showsKind(kind)) return [];
+      if (kind !== undefined && !(kind === 'path-action' ? opensHere() : showsKind(kind))) return [];
       if (item.groups !== undefined) {
         const inner = item.groups.map(keep).filter((group) => group.length > 0);
         return inner.length === 0 ? [] : [{ ...item, groups: inner }];

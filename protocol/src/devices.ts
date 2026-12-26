@@ -253,6 +253,10 @@ export const noSessionsText = (name: string, here: string): string => `${name} d
 
 export const distrustText = (name: string): string => `${name} does not trust this PC now. Pair the two again.`;
 
+export const filesText = (name: string): string => `${name} shares only the files of its Projects.`;
+
+export const closedFileText = (name: string): string => `${name} keeps this file closed for other Devices, because keys can be in its folder.`;
+
 const clockSlackMs = 5_000;
 
 export function clockGap(theirs: number, own: number, trip: number, before: number): number {

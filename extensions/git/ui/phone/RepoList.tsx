@@ -50,7 +50,7 @@ function RepoRow({ name, pc, branch, detail, inner = false, bar, state, count, b
       </span>
       {busy ?? state}
       {busy === undefined && count !== undefined && count > 0 && (
-        <span aria-label={count === 1 ? '1 change' : `${count} changes`} className="flex-none rounded-full bg-active px-2 text-sm leading-6 text-text tabular-nums">
+        <span aria-label={count === 1 ? '1 change' : `${count} changes`} className="flex-none rounded-[3px] bg-line2 px-1.5 font-mono text-xs leading-5 text-text">
           {count.toLocaleString('en-US')}
         </span>
       )}
@@ -131,7 +131,7 @@ function ClosedSheet({ region, closed, onClose, onPick }: { region: RegionProps;
           <input aria-label="Find a repository" placeholder="Find a repository" autoCapitalize="none" autoCorrect="off" enterKeyHint="search" value={text} onChange={(event) => setText(event.target.value)} />
         </label>
       </div>
-      {found.length === 0 && <p className="sheet-heading">No repository fits this text.</p>}
+      {found.length === 0 && <p className="sheet-empty">No repository fits this text.</p>}
       {found.map((tab) => (
         <api.SheetRow
           key={tab.id}
@@ -234,7 +234,7 @@ export function RepoList({ region }: { region: RegionProps }) {
   return (
     <div data-testid="phone-repos" className={top ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
       <Bar api={api} title="Git" sub={workspaces?.current != null && workspaces.rows.length > 1 ? workspaces.current : null} menu={menu} />
-      <div className="flex flex-none px-3 pb-2">
+      <div className="flex flex-none p-2">
         <label className="sheet-find min-w-0 flex-1">
           <SidebarIcon name="search" className="text-faint" />
           <input
@@ -291,7 +291,7 @@ export function RepoList({ region }: { region: RegionProps }) {
             branch={tab.missing ? null : headOf(tab)}
             detail={tab.missing ? 'The folder is gone' : parentOf(tab.path)}
             bar={tabColors.find((color) => color.id === tab.color)?.bar}
-            state={tab.state === null ? tab.signIn ? <span className="flex-none text-sm text-acc2">Sign in</span> : undefined : <span className="flex-none rounded-full border border-acc px-2 text-sm leading-6 text-acc">{stateNames[tab.state]}</span>}
+            state={tab.state === null ? tab.signIn ? <span className="flex-none text-sm text-acc2">Sign in</span> : undefined : <span className="flex-none rounded-[2px] border border-acc px-1.5 font-mono text-xs leading-5 text-acc">{stateNames[tab.state]}</span>}
             count={tab.changes ?? 0}
             onOpen={() => {
               leftWith = filter;

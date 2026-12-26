@@ -1,18 +1,25 @@
 [data-phone] .settings-head {
   max-width: none;
-  padding: 0 var(--phone-pad) 8px;
+  padding: var(--phone-gap);
 }
 
 .settings-list {
   flex: 1;
   min-height: 0;
-  padding-bottom: 24px;
+  padding: 0 var(--phone-gap) 24px;
   overflow-y: auto;
   scrollbar-width: none;
 }
 
+.settings-list > [role='group'] {
+  margin-bottom: var(--phone-gap);
+  overflow: clip;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+}
+
 .settings-list :is(.sheet-row, .sheet-heading) {
-  padding-inline: var(--phone-pad);
+  padding-inline: 11px;
 }
 
 [data-phone] .settings-main {
@@ -307,10 +314,8 @@
 }
 
 [data-phone] .version-card {
-  margin: 0;
-  border-width: 1px 0;
-  border-radius: 0;
-  padding: 12px var(--phone-pad);
+  margin: 0 var(--phone-gap);
+  padding: 12px 11px;
 }
 
 [data-phone] .build-table,
@@ -414,8 +419,12 @@
 
 [data-phone] .stats-scroll {
   gap: 28px;
-  padding: 4px var(--phone-pad) 32px;
+  padding: 12px var(--phone-pad) 32px;
   scrollbar-width: none;
+}
+
+[data-phone] .stats-scroll [aria-label='Limits'] > div {
+  margin-inline: calc(var(--phone-gap) - var(--phone-pad));
 }
 
 [data-phone] .stats-head {
@@ -530,7 +539,7 @@
   min-height: 52px;
   padding: 0 var(--phone-pad) 0 0;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--glass);
 }
 
 [data-phone] .storage-list {
@@ -717,22 +726,18 @@
 }
 
 [data-phone] .devices-body {
-  padding: 4px var(--phone-pad) 32px;
+  padding: 12px var(--phone-pad) 32px;
   scrollbar-width: none;
 }
 
 [data-phone] .device-grid {
   grid-auto-rows: auto;
-  gap: 0;
-  margin-inline: calc(-1 * var(--phone-pad));
+  gap: var(--phone-gap);
+  margin-inline: calc(var(--phone-gap) - var(--phone-pad));
 }
 
 [data-phone] .device-card {
-  padding: 14px var(--phone-pad);
-  border-width: 0 0 1px;
-  border-color: var(--line);
-  border-radius: 0;
-  background: none;
+  padding: 12px 11px;
 }
 
 [data-phone] .device-name {
@@ -762,7 +767,7 @@
 }
 
 [data-phone] .import-page {
-  padding: 4px var(--phone-pad) 32px;
+  padding: 12px var(--phone-pad) 32px;
 }
 
 [data-phone] .copy-changes > li {

@@ -273,7 +273,7 @@ export function Branches(region: RegionProps) {
   };
   return (
     <div role="region" aria-label="Branches" data-testid="phone-branches" className={shown ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
-      <div className="flex flex-none items-center gap-2 px-3 py-2">
+      <div className="flex flex-none items-center gap-2 p-2">
         <label className="sheet-find min-w-0 flex-1">
           <SidebarIcon name="search" className="text-faint" />
           <input aria-label="Find a branch or a tag" placeholder="Find a branch or a tag" autoCapitalize="none" autoCorrect="off" enterKeyHint="search" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />

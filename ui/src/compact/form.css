@@ -10,7 +10,7 @@
 }
 
 [data-phone] [data-testid='new-session'] {
-  padding: 8px var(--phone-pad) 24px;
+  padding: 12px var(--phone-pad) 24px;
 }
 
 [data-phone] [data-testid='summary-area']:empty {
@@ -38,7 +38,6 @@
 
 [data-phone] .launch-row :is(.field:not([role='listbox']), .select-box, .select, .btn) {
   height: var(--phone-hit);
-  border-radius: 8px;
   font-size: var(--t-md);
 }
 
@@ -47,22 +46,16 @@
   font-size: var(--t-xl);
 }
 
-[data-phone] .launch-row [role='listbox'] {
-  border-radius: 8px;
-}
-
 [data-phone] .launch-choices {
   flex-wrap: wrap;
   width: 100%;
-  height: auto;
-  border-radius: 8px;
 }
 
 [data-phone] .launch-choices > button {
   flex: 1 1 0;
   min-width: fit-content;
-  height: calc(var(--phone-hit) - 2px);
-  padding-inline: 8px;
+  height: var(--phone-hit);
+  padding-inline: 9px;
   font-size: var(--t-md);
 }
 
@@ -120,11 +113,8 @@
 [data-phone] .form-dock [data-testid='command-box'] {
   flex-wrap: wrap;
   gap: 0 8px;
-  padding: 8px 8px 8px var(--phone-pad);
-  border: 0;
-  border-top: 1px solid var(--line2);
-  border-radius: 0;
-  background: var(--raised);
+  margin: 0 var(--phone-gap) var(--phone-gap);
+  padding: 9px 7px 7px 11px;
 }
 
 [data-phone] [data-testid='command-shell'] {
@@ -135,21 +125,18 @@
 [data-phone] [data-testid='command-box'] .btn {
   min-width: 72px;
   height: var(--phone-hit);
-  border-radius: 8px;
 }
 
 [data-phone] .recent-commands {
   flex-wrap: nowrap;
   order: -1;
-  padding: 8px var(--phone-pad);
+  padding: 0 var(--phone-gap) var(--phone-gap);
   overflow: auto hidden;
-  border-top: 1px solid var(--line);
 }
 
 [data-phone] .recent-commands > li {
   flex: none;
   height: 40px;
-  border-radius: 8px;
 }
 
 [data-phone] .recent-commands > li > button {

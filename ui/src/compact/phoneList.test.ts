@@ -45,9 +45,9 @@ const seven = [9, 8, 7, 6, 5, 4, 3].map((time) => session(`g${time}`, time));
 test('the phone list shows the pinned Sessions first, then each Project with its newest Sessions, and the archived ones only when they are on', () => {
   const sessions = [session('t1', 20, { project: tool }), ...seven, session('old', 1)];
   const marks = { sessions: { g3: { ...mark, pinned: true }, old: { ...mark, archived: true } }, projects: {} };
-  const list = ['# Pinned', 'Pinned: g3', '# Projects', 'demo-tool (1): t1', 'demo-game (6): g9 g8 g7 g6 g5: +1'];
+  const list = ['Pinned: g3', '# Projects', 'demo-tool (1): t1', 'demo-game (6): g9 g8 g7 g6 g5: +1'];
   expect(parts(sessions, { marks })).toEqual(list);
-  expect(parts(sessions, { marks, view: { ...defaultSettings, sessionsPerProject: 5, projectSort: 'activity', showArchived: true } })).toEqual([...list, '# Archived', 'Archived: old']);
+  expect(parts(sessions, { marks, view: { ...defaultSettings, sessionsPerProject: 5, projectSort: 'activity', showArchived: true } })).toEqual([...list, 'Archived: old']);
 });
 
 test('a filter counts the archived Sessions that match in one row, and a list with no filter or with the archived ones on has no such row', () => {
@@ -55,7 +55,7 @@ test('a filter counts the archived Sessions that match in one row, and a list wi
   expect(parts(seven.slice(0, 3), { marks, filter: 'g' })).toEqual(['demo-game (1): g9', '2 in the Archive']);
   expect(parts(seven.slice(0, 3), { marks, filter: 'g8' })).toEqual(['1 in the Archive']);
   expect(parts(seven.slice(0, 3), { marks })).toEqual(['demo-game (1): g9']);
-  expect(parts(seven.slice(0, 3), { marks, filter: 'g8', view: { ...defaultSettings, showArchived: true } })).toEqual(['# Archived', 'Archived: g8']);
+  expect(parts(seven.slice(0, 3), { marks, filter: 'g8', view: { ...defaultSettings, showArchived: true } })).toEqual(['Archived: g8']);
 });
 
 test('a Session that runs or that is open in a Tab stays in the list below the limit of its Project', () => {

@@ -6,14 +6,14 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { SessionList, SessionRegistry, SessionStates } from '@harness/extension-api';
 import { ClientMessage, type LimitHitEvent, type RailState, type ServerMessage, type WindowFacts } from '@harness/protocol';
-import { askersTerminalWindow, isDeviceMessage, isRemoteWindow, PeerSessionId, RemoteWindowName, terminalWindow, type AgentCaller } from '@harness/protocol/devices';
+import { askersTerminalWindow, closedFileText, filesText, isDeviceMessage, isRemoteWindow, PeerSessionId, RemoteWindowName, terminalWindow, type AgentCaller } from '@harness/protocol/devices';
 import { isSettingsCopyMessage } from '@harness/protocol/settings-copy';
 import { createDeviceMessages, noDevices } from './devices/messages.ts';
 import { patchOf } from '@harness/protocol/patch';
 import { channelFilter, isChannelWindow, travels } from '@harness/protocol/peer-channel';
 import { allows, fromPc, givesAdmin, mayGiveAdmin, needsOf, routeAccess, type Access } from '@harness/protocol/remote-access';
 import { agentHitsFor, outgoing, refusal, tabNamed, type RemoteSocket } from './devices/gate.ts';
-import { createPathRule, filesText, pathsOf, previewPaths } from './devices/paths.ts';
+import { createPathRule, namesPaths, pathForm, pathsOf, previewPaths } from './devices/paths.ts';
 import { refuseUpgrade } from './devices/listener.ts';
 import { openChannels, openWindowPeers, type Channels } from './devices/channel.ts';
 import { filesProblem, formWindow, startAway, type AwayForm, type AwayFormOptions } from './devices/forms.ts';
@@ -37,6 +37,7 @@ import { isRemotePath } from '@harness/protocol/executables';
 import { isPicturePath, picturePathOf, previewMax } from './path-preview.ts';
 import { noMoves, noNetworks } from '@harness/protocol/network-paths';
 import type { NetworkFiles } from './devices/network-files.ts';
+import type { FileCopies } from './devices/file-copies.ts';
 import type { NetworkView } from './devices/networks.ts';
 import { pathMovesOf, type PathLooks } from './path-moves.ts';
 import type { Drafts } from './drafts.ts';
@@ -75,7 +76,7 @@ import type { NewSessions } from './new-sessions.ts';
 import type { ProjectViews } from './project-views.ts';
 import type { ProjectGroups } from './project-groups.ts';
 import type { ProjectJoins } from './project-joins.ts';
-import type { PathAction, SessionActions } from './session-actions.ts';
+import type { PathAction, SessionActions, ShowExplorer } from './session-actions.ts';
 import { atHome, defaultKeys, effortLevels, heldDefaults, keptHeld, modeName, modelName, newSessionStateOf, noModels, noProjectSettings, stateThere, type NewSessionState, type AccountStatus, type DefaultKey, type Ask, type EngineDefaults, type LaunchChange, type LaunchOptions, type SessionFacts } from '@harness/protocol/launch';
 import type { SettingsWatcher } from './settings.ts';
 import { foreignTab, type Tabs, type TabStore } from './tabs.ts';
@@ -153,6 +154,7 @@ export type EngineServerOptions = {
   channels?: Channels;
   networkFiles?: NetworkFiles;
   networks?: NetworkView;
+  fileCopies?: FileCopies;
   pathLooks?: (window: { viewer: string | null; sees(device: string): boolean; allowed?: (file: string) => Promise<boolean> }) => PathLooks;
   agentCall?: (call: { tool: string; input: unknown; caller: AgentCaller; deviceId: string }) => Promise<{ text: string; error: boolean }>;
   stashes?: Stashes;
@@ -1402,10 +1404,24 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     res.writeHead(200, { ...kept, 'Content-Type': mimeOf(file) }).end(body ?? undefined);
   }
 
-  async function sharedPathAction(name: string, action: PathAction, file: string, line: number | null): Promise<string | null> {
-    const found = (await options.networkFiles?.stat(file)) ?? null;
-    if (found === null) return `${name} does not answer, or this file is not there: ${file}`;
-    return sessionActions.openShared(action, { path: file, real: (await options.networkFiles?.real(file)) ?? '', folder: found.folder }, line);
+  async function sharedPathAction(name: string, action: PathAction, file: string, line: number | null, show: ShowExplorer): Promise<string | null> {
+    const target = (await options.networkFiles?.open(file)) ?? null;
+    return target === null ? `${name} does not answer, or this file is not there: ${file}` : sessionActions.openShared(action, target, line, show);
+  }
+
+  async function farPathAction({ device, session, action, path: given, line }: Extract<ClientMessage, { type: 'path-action' }> & { device: string }, show: ShowExplorer): Promise<{ error: string | null; note?: string }> {
+    const name = options.devices?.trust.trusted(device)?.name;
+    const file = pathForm(given);
+    if (name === undefined || file === null) return { error: `This path does not open here: ${given}` };
+    const shared = options.networkFiles?.there(device, file) ?? null;
+    const target = shared === null ? null : ((await options.networkFiles?.open(shared)) ?? null);
+    if (target !== null) return { error: await sessionActions.openShared(action, target, line, show) };
+    const apart = `${name} does not share this folder with this PC`;
+    if (action === 'show-in-explorer' || session === undefined || options.fileCopies === undefined) return { error: `${apart}, or it does not answer.` };
+    const copy = await options.fileCopies.get({ id: device, name }, session, file);
+    if ('error' in copy) return copy;
+    const error = await sessionActions.openShared(action, { path: copy.path, real: copy.path, folder: false }, line, show);
+    return error === null ? { error, note: `${apart}, so this is a read-only copy.` } : { error };
   }
 
   async function serveToolPart(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -1807,7 +1823,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (message.type === 'admin-mode' && message.tab === undefined && message.sessionId !== null && sessions.get(message.sessionId) === undefined && engines.get(message.sessionId) === undefined && options.adminMode?.views()[message.sessionId] === undefined) return refuse(message, 'window', 'session', `This Session is not in the Session list of ${gated.homeName()}.`);
       if (message.type === 'tab-reopen' && !tabs.state().closed.some((tab) => tab.id === message.tab)) return refuse(message, 'window', 'tab', `This Tab is not in this window of ${gated.homeName()}.`);
       const paths = pathsOf(message);
-      if (paths.read.length + paths.place.length + paths.repos.length + paths.urls.length + paths.inner.length > 0 && !(await (remotePaths?.check(paths, gated.shares().control) ?? Promise.resolve(false)).catch(() => false))) return refuse(message, 'files', 'path', filesText(gated.homeName()));
+      if (namesPaths(paths) && !(await (remotePaths?.check(paths, gated.shares().control) ?? Promise.resolve(false)).catch(() => false))) return refuse(message, 'files', 'path', (paths.named.length > 0 && gated.shares().control ? closedFileText : filesText)(gated.homeName()));
       if (ws.readyState !== ws.OPEN) return { stays: false };
       filter?.sent(message);
       return { stays: handle(message) ?? true };
@@ -2150,10 +2166,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             () => send({ type: 'session-rename-result', sessionId: message.sessionId, error: null }),
             (error: unknown) => send({ type: 'session-rename-result', sessionId: message.sessionId, error: error instanceof Error ? error.message : String(error) }),
           );
+      } else if (message.type === 'path-action' && message.device !== undefined) {
+        answer('path-action', farPathAction({ ...message, device: message.device }, showExplorer), (done) => send({ type: 'session-action-result', id: message.id, ...done }), (error) => ({ error }));
       } else if (message.type === 'path-action') {
         const file = options.networkFiles?.home(message.path) ?? message.path;
         const peer = options.networkFiles?.peer(file) ?? null;
-        const run = peer !== null ? sharedPathAction(peer.name, message.action, file, message.line) : isRemotePath(file) ? Promise.resolve('The Harness opens a network path only when it is in a shared folder of a paired PC.') : message.action === 'open-in-editor' ? sessionActions.openInEditor(file, message.line) : message.action === 'open' ? sessionActions.openPath(file, showExplorer) : sessionActions.showPath(file, showExplorer);
+        const run = peer !== null ? sharedPathAction(peer.name, message.action, file, message.line, showExplorer) : isRemotePath(file) ? Promise.resolve('The Harness opens a network path only when it is in a shared folder of a paired PC.') : message.action === 'open-in-editor' ? sessionActions.openInEditor(file, message.line) : message.action === 'open' ? sessionActions.openPath(file, showExplorer) : sessionActions.showPath(file, showExplorer);
         answer('path-action', run, (error) => send({ type: 'session-action-result', id: message.id, error }), (error) => error);
       } else if (message.type === 'attach-data' || message.type === 'attach-path') {
         const tab = message.owner.startsWith('tab:') ? tabs.state().tabs.find((item) => `tab:${item.id}` === message.owner) : undefined;
@@ -2462,8 +2480,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (session === null) status(res, 401);
       else if (req.method !== 'GET' && req.method !== 'HEAD') status(res, 405);
       else if (!allows(routeAccess(new URL(req.url ?? '/', 'http://127.0.0.1').pathname), session.shares())) status(res, 403);
-      else if (paths.read.length + paths.repos.length + paths.inner.length === 0) serveGet(req, res, remoteHeaders(session.hostOrigin), packed);
-      else void (remotePaths?.check(paths, false) ?? Promise.resolve(false)).catch(() => false).then((ok) => (ok ? serveGet(req, res, remoteHeaders(session.hostOrigin), packed) : status(res, 403)));
+      else if (!namesPaths(paths)) serveGet(req, res, remoteHeaders(session.hostOrigin), packed);
+      else void (remotePaths?.check(paths, session.shares().control) ?? Promise.resolve(false)).catch(() => false).then((ok) => (ok ? serveGet(req, res, remoteHeaders(session.hostOrigin), packed) : status(res, 403)));
       return true;
     },
     upgrade(req, socket, head) {

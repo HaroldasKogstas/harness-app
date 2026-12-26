@@ -20,7 +20,7 @@ export type SessionActions = {
   openInEditor(file: string, line: number | null): Promise<string | null>;
   showPath(target: string, show?: ShowExplorer): Promise<string | null>;
   openPath(target: string, show?: ShowExplorer): Promise<string | null>;
-  openShared(action: PathAction, target: { path: string; real: string; folder: boolean }, line: number | null): Promise<string | null>;
+  openShared(action: PathAction, target: { path: string; real: string; folder: boolean }, line: number | null, show?: ShowExplorer): Promise<string | null>;
   showProject(project: string, show?: ShowExplorer): Promise<string | null>;
 };
 
@@ -106,10 +106,11 @@ export function createSessionActions(options: {
       if (!target.includes(',') && isPlainFolder(target)) return explore({ mode: 'folder', path: plainPath(target) }, show);
       return target.includes(',') || showsInExplorer(target) || showsInExplorer(realPathOf(target)) ? select(target, show) : run(options.explorer, [path.win32.normalize(target)], { env: plainEnv(), label: 'Explorer', checkCode: false, shown: true });
     },
-    async openShared(action, { path: target, real, folder }, line) {
+    async openShared(action, { path: target, real, folder }, line, show) {
+      const shown = isDrivePath(target) ? show : undefined;
       if (action === 'open-in-editor') return openInEditor(target, line);
-      if (action === 'open' && folder && !target.includes(',')) return explore({ mode: 'folder', path: plainPath(target) }, undefined);
-      return action === 'show-in-explorer' || target.includes(',') || showsInExplorer(target) || showsInExplorer(real) ? select(target, undefined) : run(options.explorer, [path.win32.normalize(target)], { env: plainEnv(), label: 'Explorer', checkCode: false, shown: true });
+      if (action === 'open' && folder && !target.includes(',')) return explore({ mode: 'folder', path: plainPath(target) }, shown);
+      return action === 'show-in-explorer' || target.includes(',') || showsInExplorer(target) || showsInExplorer(real) ? select(target, shown) : run(options.explorer, [path.win32.normalize(target)], { env: plainEnv(), label: 'Explorer', checkCode: false, shown: true });
     },
     async showPath(target, show) {
       return refusalOf(target) ?? select(target, show);

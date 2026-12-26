@@ -4,7 +4,9 @@ import path from 'node:path';
 import type { ClientMessage } from '@harness/protocol';
 import { isOwnFile } from '@harness/protocol/incognito-folder';
 
-export const routePathFields: Record<string, string> = { '/attachment': 'path', '/chat-file': 'path', '/path-preview': 'path' };
+export const routePathFields: Record<string, string> = { '/attachment': 'path' };
+
+export const routeNamedFields: Record<string, string> = { '/chat-file': 'path', '/path-preview': 'path' };
 
 export const routeRepoFields: Record<string, string> = { '/git-blob': 'folder' };
 
@@ -15,13 +17,14 @@ export const messagePathFields: Partial<Record<ClientMessage['type'], readonly s
   mentions: ['folder'],
   'command-definition': ['folder'],
   'project-settings-load': ['project'],
-  'attach-mention': ['path'],
   'send-prompt': ['draft.parts.path'],
   'send-now': ['draft.parts.path'],
   'save-draft': ['draft.parts.path'],
   unsent: ['draft.parts.path'],
   stash: ['parts.path'],
 };
+
+export const namedPathFields: Partial<Record<ClientMessage['type'], readonly string[]>> = { 'attach-mention': ['path'] };
 
 export const placePathFields: Partial<Record<ClientMessage['type'], readonly string[]>> = {
   'tab-new-session': ['folder', 'worktreeFolder'],
@@ -120,8 +123,6 @@ export const extensionTopActions: Record<string, readonly string[]> = { git: ['t
 
 export const deniedNames: ReadonlySet<string> = new Set(['.ssh', '.gnupg', '.aws', '.git']);
 
-export const filesText = (homeName: string): string => `${homeName} shares only the files of its Projects.`;
-
 const rootsMs = 10_000;
 
 const devices = /^(con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(\..*)?$/i;
@@ -135,7 +136,11 @@ const valuesAt = (at: unknown, parts: readonly string[]): unknown[] => {
 
 const valuesOf = (input: unknown, fields: readonly string[]): string[] => fields.flatMap((field) => valuesAt(input, field.split('.')).filter((value): value is string => typeof value === 'string'));
 
-export type MessagePaths = { read: string[]; place: string[]; repos: string[]; urls: string[]; inner: string[] };
+export type MessagePaths = { read: string[]; named: string[]; place: string[]; repos: string[]; urls: string[]; inner: string[] };
+
+const noPaths: MessagePaths = { read: [], named: [], place: [], repos: [], urls: [], inner: [] };
+
+export const namesPaths = (paths: MessagePaths): boolean => Object.values(paths).some((list) => list.length > 0);
 
 const own = <T>(table: Partial<Record<string, T>>, name: string): T | undefined => (Object.hasOwn(table, name) ? table[name] : undefined);
 
@@ -146,31 +151,33 @@ export function pathsOf(message: ClientMessage): MessagePaths {
     const repos = own(extensionRepoFields, message.extension);
     const top = own(extensionTopActions, message.extension)?.includes(message.action) === true;
     return {
+      ...noPaths,
       read: [
         ...valuesOf(message.input, own(own(extensionPathFields, message.extension) ?? {}, message.action) ?? []),
         ...valuesOf(message.input, own(own(extensionNamedPathFields, message.extension) ?? {}, message.action) ?? []).filter((value) => path.win32.isAbsolute(value)),
       ],
-      place: [],
       repos: repos === undefined ? [] : valuesOf(message.input, [...repos.every, ...(own(repos.actions, message.action) ?? [])]),
       urls: valuesOf(message.input, own(own(extensionUrlFields, message.extension) ?? {}, message.action) ?? []),
       inner: valuesOf(message.input, own(own(extensionInnerFields, message.extension) ?? {}, message.action) ?? []).filter((value) => value !== '' || !top),
     };
   }
-  if (message.type === 'agent-call') return { read: [], place: valuesOf(message.input, ['folder', 'project', 'target']).filter((value) => /^[A-Za-z]:|[\\/]/.test(value.trim())), repos: [], urls: [], inner: [] };
+  if (message.type === 'agent-call') return { ...noPaths, place: valuesOf(message.input, ['folder', 'project', 'target']).filter((value) => /^[A-Za-z]:|[\\/]/.test(value.trim())) };
   if (message.type === 'ext-watch') {
     const key = message.sessionId;
     const keyed = own(extensionRepoFields, message.extension)?.watchKey === true && key !== undefined && key !== '' && !idForm.test(key);
-    return { read: [], place: [], repos: keyed ? [key] : [], urls: [], inner: [] };
+    return { ...noPaths, repos: keyed ? [key] : [] };
   }
-  return { read: valuesOf(message, own(messagePathFields, message.type) ?? []), place: valuesOf(message, own(placePathFields, message.type) ?? []), repos: [], urls: [], inner: [] };
+  return { ...noPaths, read: valuesOf(message, own(messagePathFields, message.type) ?? []), named: valuesOf(message, own(namedPathFields, message.type) ?? []), place: valuesOf(message, own(placePathFields, message.type) ?? []) };
 }
 
 export function pathsOfUrl(url: string): MessagePaths {
   const parsed = new URL(url, 'http://127.0.0.1');
-  const read = own(routePathFields, parsed.pathname);
-  const repo = own(routeRepoFields, parsed.pathname);
+  const given = (table: Record<string, string>): string[] => {
+    const name = own(table, parsed.pathname);
+    return name === undefined ? [] : parsed.searchParams.getAll(name);
+  };
   const inner = own(routeInnerFields, parsed.pathname) ?? [];
-  return { read: read === undefined ? [] : parsed.searchParams.getAll(read), place: [], repos: repo === undefined ? [] : parsed.searchParams.getAll(repo), urls: [], inner: inner.flatMap((name) => parsed.searchParams.getAll(name)) };
+  return { ...noPaths, read: given(routePathFields), named: given(routeNamedFields), repos: given(routeRepoFields), inner: inner.flatMap((name) => parsed.searchParams.getAll(name)) };
 }
 
 type NetworkPlaces = { home(text: string): string | null; peer(text: string): { device: string } | null; there(device: string, file: string): string | null };
@@ -180,8 +187,8 @@ export function previewPaths(url: string, network: NetworkPlaces | undefined, vi
   const { pathname, searchParams } = new URL(url, 'http://127.0.0.1');
   if (network === undefined || pathname !== '/path-preview') return paths;
   const device = searchParams.get('device');
-  const asked = device === null ? paths.read : paths.read.map((file) => network.there(device, file) ?? '');
-  return { ...paths, read: asked.flatMap((file) => (viewer !== null && network.peer(file)?.device === viewer ? [] : [network.home(file) ?? file])) };
+  const asked = device === null ? paths.named : paths.named.map((file) => network.there(device, file) ?? '');
+  return { ...paths, named: asked.flatMap((file) => (viewer !== null && network.peer(file)?.device === viewer ? [] : [network.home(file) ?? file])) };
 }
 
 export function innerForm(text: string): boolean {
@@ -264,11 +271,11 @@ export async function realOf(file: string, links: FileLinks = nodeLinks): Promis
   return pathForm(current);
 }
 
-type Roots = { lexical: string[]; open: string[]; projects: string[]; closed: string[]; home: string[]; listed: ReadonlySet<string> };
+type Roots = { lexical: string[]; open: string[]; projects: string[]; closed: string[]; home: string[]; data: string[]; claude: string[]; spare: string[]; listed: ReadonlySet<string> };
 
 export type RepoTop = (folder: string) => Promise<string | null>;
 
-export type PathRule = { allowed(text: string): Promise<boolean>; placeAllowed(text: string): Promise<boolean>; repoAllowed(text: string): Promise<boolean>; check(paths: MessagePaths, control: boolean): Promise<boolean> };
+export type PathRule = { allowed(text: string): Promise<boolean>; namedAllowed(text: string): Promise<boolean>; placeAllowed(text: string): Promise<boolean>; repoAllowed(text: string): Promise<boolean>; check(paths: MessagePaths, control: boolean): Promise<boolean> };
 
 export function createPathRule(options: {
   dataDir: string;
@@ -299,7 +306,8 @@ export function createPathRule(options: {
     const projects = present(await Promise.all(raw.map((folder) => realOf(folder, links)))).filter((folder) => !broad(home, folder));
     const open = present([pathForm(attachments), await realForm(attachments), pathForm(temp), await realForm(temp)]);
     const closed = present([options.dataDir, options.claudeFolder, appData].map((folder) => pathForm(folder))).concat(present(await Promise.all([options.dataDir, options.claudeFolder, appData].map((folder) => realForm(folder)))));
-    return { lexical: [...raw, ...projects, ...open], open, projects, closed, home, listed: new Set(folders) };
+    const [data, claude, spare] = (await Promise.all([options.dataDir, options.claudeFolder, path.dirname(temp)].map((folder) => realForm(folder)))).map((folder) => present([folder])) as [string[], string[], string[]];
+    return { lexical: [...raw, ...projects, ...open], open, projects, closed, home, data, claude, spare, listed: new Set(folders) };
   }
   const roots = (): Promise<Roots> => {
     if (cache === null || cache.at + rootsMs <= now()) cache = { at: now(), roots: rootsNow() };
@@ -320,6 +328,20 @@ export function createPathRule(options: {
     if (real === null || deniedName(real)) return false;
     if (known.open.some((root) => inside(root, real))) return true;
     return known.projects.some((root) => inside(root, real)) && !known.closed.some((root) => inside(root, real));
+  }
+  async function namedAllowed(text: string): Promise<boolean> {
+    if (await allowed(text)) return true;
+    const form = pathForm(text);
+    if (form === null || deniedName(form)) return false;
+    const real = await realOf(form, links);
+    if (real === null || deniedName(real)) return false;
+    const known = await roots();
+    const below = (folder: string): string => key(real).slice(key(folder).length + 1);
+    if (known.data.some((folder) => inside(folder, real))) return false;
+    const claude = known.claude.find((folder) => inside(folder, real));
+    if (claude !== undefined) return below(claude).startsWith('projects\\') || /\.(?:md|txt)$/i.test(real);
+    if (known.spare.some((folder) => inside(folder, real))) return true;
+    return !known.closed.some((folder) => inside(folder, real)) && !known.home.some((folder) => inside(folder, real) && below(folder).startsWith('.'));
   }
   async function placeAllowed(text: string): Promise<boolean> {
     const form = pathForm(text);
@@ -360,12 +382,14 @@ export function createPathRule(options: {
   }
   return {
     allowed,
+    namedAllowed,
     placeAllowed,
     repoAllowed,
     check: async (paths, control) =>
       paths.urls.every(networkUrl) &&
       paths.inner.every(innerForm) &&
-      (await every([...paths.read, ...(control ? [] : paths.place)], allowed)) &&
+      (await every([...paths.read, ...(control ? [] : [...paths.named, ...paths.place])], allowed)) &&
+      (!control || (await every(paths.named, namedAllowed))) &&
       (!control || (await every(paths.place, placeAllowed))) &&
       (await every(paths.repos, repoAllowed)),
   };

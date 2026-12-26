@@ -131,14 +131,14 @@ export const noAnswerText = (name = 'The other PC'): string => `${name} does not
 
 export const noAnswer = (error: unknown): boolean => error instanceof Error && (error.name === 'TimeoutError' || (error instanceof TypeError && error.message === 'fetch failed'));
 
-export async function limitedText(response: Response, limit: number): Promise<string | null> {
+export async function limitedBytes(response: Response, limit: number): Promise<Buffer | null> {
   const reader = response.body?.getReader();
-  if (reader === undefined) return '';
+  if (reader === undefined) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString('utf8');
+    if (done) return Buffer.concat(chunks);
     size += value.byteLength;
     if (size > limit) {
       await reader.cancel().catch(() => {});
@@ -147,6 +147,8 @@ export async function limitedText(response: Response, limit: number): Promise<st
     chunks.push(value);
   }
 }
+
+export const limitedText = async (response: Response, limit: number): Promise<string | null> => (await limitedBytes(response, limit))?.toString('utf8') ?? null;
 
 async function readAnswer(response: Response): Promise<unknown> {
   const text = await limitedText(response, answerLimit);

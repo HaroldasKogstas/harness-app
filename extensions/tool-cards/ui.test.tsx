@@ -12,7 +12,7 @@ function setup() {
     runCommand: vi.fn(async () => false),
     openPath: vi.fn(),
     showInExplorer: vi.fn(),
-    opensPaths: () => true,
+    useOpensFiles: () => true,
     Picture: ({ src, name, height, path }: { src: string; name: string; height: number; path?: string }) => <img src={src} alt={name} height={height} title={path} />,
     AudioPlayer: ({ name }: { name: string }) => <p data-testid="audio-player">{name}</p>,
   } as unknown as UiApi<typeof shared>;

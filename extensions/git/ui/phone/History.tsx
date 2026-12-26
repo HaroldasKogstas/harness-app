@@ -252,7 +252,7 @@ export function History(region: RegionProps) {
   const status = hits == null || !search.settled ? 'Searching…' : hits.error !== null ? hits.error : !hits.done ? `Searching… ${results.length.toLocaleString('en-US')} found` : results.length === 0 ? 'No commit found.' : `${results.length.toLocaleString('en-US')} ${results.length === 1 ? 'commit' : 'commits'}`;
   return (
     <div role="region" aria-label="Commits" data-testid="phone-history" className={shown ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
-      <div className="flex flex-none items-center gap-2 px-3 py-2">
+      <div className="flex flex-none items-center gap-2 p-2">
         <label className="sheet-find min-w-0 flex-1">
           <SidebarIcon name="search" className="text-faint" />
           <input
@@ -278,7 +278,7 @@ export function History(region: RegionProps) {
             </button>
           )}
         </label>
-        <button type="button" aria-label={filters === 0 ? 'Commits to show' : `Commits to show: ${filters} filters`} aria-haspopup="dialog" data-testid="phone-log-filter" onClick={() => setFilter(true)} className={`flex h-11 min-w-11 flex-none items-center justify-center gap-1 rounded-lg border border-line2 px-2 active:bg-hover ${filters > 0 ? 'text-acc2' : 'text-muted'}`}>
+        <button type="button" aria-label={filters === 0 ? 'Commits to show' : `Commits to show: ${filters} filters`} aria-haspopup="dialog" data-testid="phone-log-filter" onClick={() => setFilter(true)} className={`flex h-11 min-w-11 flex-none items-center justify-center gap-1 rounded-[3px] border border-line2 px-2 active:bg-hover ${filters > 0 ? 'text-acc2' : 'text-muted'}`}>
           <api.Icon name="sliders" className="size-4" />
           {filters > 0 && <span className="text-sm font-semibold tabular-nums">{filters}</span>}
         </button>
@@ -286,7 +286,7 @@ export function History(region: RegionProps) {
       {(searching || query.text !== '') && (
         <div role="radiogroup" aria-label="Search in" className="no-scrollbar flex flex-none gap-1.5 overflow-x-auto px-3 pb-2">
           {kinds.map((item) => (
-            <button key={item.value} type="button" role="radio" aria-checked={query.kind === item.value} onMouseDown={(event) => event.preventDefault()} onClick={() => search.change({ kind: item.value })} className={`relative h-9 flex-none rounded-full border px-3 text-sm after:absolute after:inset-x-0 after:-inset-y-1 ${query.kind === item.value ? 'border-acc-line bg-tint text-text' : 'border-line2 text-muted active:bg-hover'}`}>
+            <button key={item.value} type="button" role="radio" aria-checked={query.kind === item.value} onMouseDown={(event) => event.preventDefault()} onClick={() => search.change({ kind: item.value })} className={`relative h-9 flex-none rounded-[3px] px-3 text-sm after:absolute after:inset-x-0 after:-inset-y-1 ${query.kind === item.value ? 'edge text-text' : 'border border-line2 text-muted active:bg-hover'}`}>
               {item.label}
             </button>
           ))}
@@ -300,7 +300,7 @@ export function History(region: RegionProps) {
                 <span className="w-20 flex-none truncate text-sm text-faint">{kinds.find((one) => one.value === item.kind)?.label}</span>
                 <span className="min-w-0 flex-1 truncate text-md">{item.text}</span>
               </button>
-              <button type="button" aria-label={`Forget ${item.text}`} onMouseDown={(event) => event.preventDefault()} onClick={() => void api.call('forgetSearch', { repo, kind: item.kind, text: item.text })} className="grid size-11 flex-none place-items-center rounded-lg text-faint active:bg-hover">
+              <button type="button" aria-label={`Forget ${item.text}`} onMouseDown={(event) => event.preventDefault()} onClick={() => void api.call('forgetSearch', { repo, kind: item.kind, text: item.text })} className="grid size-11 flex-none place-items-center rounded-[3px] text-faint active:bg-hover">
                 <Glyph name="x" className="size-4" />
               </button>
             </div>
@@ -315,7 +315,7 @@ export function History(region: RegionProps) {
                   {status}
                 </span>
                 {hits != null && !hits.done && (
-                  <button type="button" onClick={search.cancel} className="relative z-10 -my-3 -mr-3 h-11 flex-none rounded-lg px-4 text-md font-semibold text-acc2 active:bg-hover">
+                  <button type="button" onClick={search.cancel} className="relative z-10 -my-3 -mr-3 h-11 flex-none rounded-[3px] px-4 text-md font-semibold text-acc2 active:bg-hover">
                     Stop
                   </button>
                 )}

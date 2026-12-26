@@ -63,6 +63,15 @@ test('a file in a shared folder of another PC opens and shows as a local one, an
   expect(vi.mocked(calls.copyFile)).not.toHaveBeenCalled();
 });
 
+test('in a remote Tab of a window that opens files, a file has Save file and each item of a local file but Copy the file', () => {
+  const calls = run();
+  const groups = fileMenuGroups({ path: 'C:\\work\\notes.md', image: false, preview: false, sessionId: 's1', folder: 'C:\\work' }, calls, 'desk-pc', true);
+  void groups.flat().find((item) => item.id === 'file.explorer')?.run({ ctrlKey: false });
+
+  expect(labels(groups)).toEqual([['Save file'], ['Attach as context', 'Copy ▸ Absolute path, Relative path, File name'], ['Open in ▸ Default app, Rider'], ['Show in Explorer']]);
+  expect(vi.mocked(calls.show).mock.calls).toEqual([['C:\\work\\notes.md']]);
+});
+
 test('in a remote window, Copy copies the path, and one line names the PC that can open the file', () => {
   const calls = run();
   const groups = fileMenuGroups({ path: 'C:\\work\\a.png', image: true, preview: true, sessionId: 's1', folder: 'C:\\work' }, calls, 'desk-pc');

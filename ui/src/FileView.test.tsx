@@ -7,10 +7,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const shown = async (status: number): Promise<{ onNone: ReturnType<typeof vi.fn>; text(): string }> => {
-  vi.stubGlobal('fetch', async () => new Response(null, { status }));
+const shown = async (status: number, body: Uint8Array<ArrayBuffer> | null = null): Promise<{ onNone: ReturnType<typeof vi.fn>; text(): string }> => {
+  vi.stubGlobal('fetch', async () => new Response(body, { status }));
   const onNone = vi.fn();
-  render(<FileView file={{ path: 'C:\\work\\demo\\notes.txt', line: null, sessionId: 's1' }} folder={null} onSave={() => {}} onAttach={() => {}} onNone={onNone} onClose={() => {}} />);
+  render(<FileView file={{ path: 'C:\\work\\demo\\notes.txt', line: null, sessionId: 's1' }} folder={null} onOpen={null} onSave={() => {}} onAttach={() => {}} onNone={onNone} onClose={() => {}} />);
   await vi.waitFor(() => expect(onNone.mock.calls.length + screen.queryAllByRole('dialog', { name: 'notes.txt' }).length).toBe(1));
   return { onNone, text: () => screen.getByRole('dialog', { name: 'notes.txt' }).textContent ?? '' };
 };
@@ -24,7 +24,10 @@ test('an empty file says that it is empty, and a file that is gone says that it 
   expect(gone.text()).not.toMatch(/Attach as context|Save file/);
 });
 
-test('a file that this window may not read opens its menu', async () => {
-  const { onNone } = await shown(403);
+test('a file that this window may not read says why, and a file with no text does not show here', async () => {
+  const closed = await shown(403);
+  await vi.waitFor(() => expect(closed.text()).toContain('shares only the files of its Projects.'));
+  cleanup();
+  const { onNone } = await shown(200, new Uint8Array([0, 1, 2]));
   expect(onNone).toHaveBeenCalledTimes(1);
 });

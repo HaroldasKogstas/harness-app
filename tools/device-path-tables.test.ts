@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { z } from 'zod';
 import { ClientMessage } from '@harness/protocol';
 import { accessOf, remoteAccess, remoteRoutes } from '@harness/protocol/remote-access';
-import { extensionInnerFields, extensionPathFields, extensionRepoFields, extensionUrlFields, messagePathFields, placePathFields, routeInnerFields, routePathFields, routeRepoFields } from '../server/src/devices/paths.ts';
+import { extensionInnerFields, extensionPathFields, extensionRepoFields, extensionUrlFields, messagePathFields, namedPathFields, placePathFields, routeInnerFields, routeNamedFields, routePathFields, routeRepoFields } from '../server/src/devices/paths.ts';
 
 const placeName = /^(paths?|files?|folders?|dirs?|to|from|target|dest|urls?|root|cwd|projects?|repos?|location)$|(Paths?|Files?|Folders?|Dirs?|Directory|Directories)$/;
 
@@ -124,7 +124,7 @@ test('each place-like field of each client message, Extension action, Extension 
   for (const option of ClientMessage.options) {
     const kind = (z.toJSONSchema(option, { unrepresentable: 'any', io: 'input' }) as Json).properties?.type?.const as string;
     if (own(remoteAccess, kind) === 'never') continue;
-    const listed = [...(own(messagePathFields, kind) ?? []), ...(own(placePathFields, kind) ?? [])];
+    const listed = [...(own(messagePathFields, kind) ?? []), ...(own(namedPathFields, kind) ?? []), ...(own(placePathFields, kind) ?? [])];
     for (const field of placeFields(option, ['type'])) verdict(`client:${kind}`, listed, field);
   }
   const root = path.join(import.meta.dirname, '..', 'extensions');
@@ -148,7 +148,7 @@ test('each place-like field of each client message, Extension action, Extension 
     '/git-blob': ['folder', 'rev', 'path', 'lfs', 'file'],
   };
   for (const [route, access] of Object.entries(remoteRoutes)) if (access !== 'never' && access !== 'window') expect(Object.hasOwn(queries, route), route).toBe(true);
-  for (const [route, names] of Object.entries(queries)) for (const query of names.filter((item) => placeName.test(item))) verdict(`route:${route}`, [own(routePathFields, route), own(routeRepoFields, route), ...(own(routeInnerFields, route) ?? [])].filter((item): item is string => item !== undefined), query);
+  for (const [route, names] of Object.entries(queries)) for (const query of names.filter((item) => placeName.test(item))) verdict(`route:${route}`, [own(routePathFields, route), own(routeNamedFields, route), own(routeRepoFields, route), ...(own(routeInnerFields, route) ?? [])].filter((item): item is string => item !== undefined), query);
   expect(unlisted).toEqual([]);
   expect(Object.keys(exempt).filter((name) => !used.has(name))).toEqual([]);
 });

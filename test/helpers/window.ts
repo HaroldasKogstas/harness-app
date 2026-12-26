@@ -29,7 +29,7 @@ export function windowEnv(instance: TestInstance, env: Record<string, string> = 
 }
 
 export async function launchWindow(instance: TestInstance, env: Record<string, string> = {}, args: string[] = []): Promise<HarnessWindow> {
-  const app = await electron.launch({ executablePath: windowExe(instance), args, env: windowEnv(instance, env) });
+  const app = await electron.launch({ executablePath: windowExe(instance), args: ['--force-prefers-no-reduced-motion', ...args], env: windowEnv(instance, env) });
   await app.context().addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) => RenderingContext | null;
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {

@@ -114,7 +114,7 @@ test('two running Sessions breathe in the Tabs and the Sidebar, the Work line sh
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     expect(await halo(tabDots.first())).toBe('none');
-    await page.emulateMedia({ reducedMotion: null });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     const runningTabs = page.getByRole('tab').filter({ has: page.locator('.dot-run') });
     for (const count of [2, 1]) {

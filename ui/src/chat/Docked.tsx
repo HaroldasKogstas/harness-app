@@ -643,7 +643,7 @@ export function WaitCards({ waits, sent = noneSent, project, incognito = false, 
   if (wait === undefined) return null;
   const card = <WaitCard wait={wait} project={project} incognito={incognito} onAnswer={(answer) => !going && onAnswer(wait.id, answer)} />;
   const frame = { inert: waits.every((item) => sent.has(item.id)), 'data-going': late || undefined };
-  const words = late && <Wait delay={0} text="Sending your answer…" className="absolute top-1/2 left-1/2 -translate-1/2 rounded-full border border-line2 bg-raised px-3.5 py-1.5" />;
+  const words = late && <Wait delay={0} text="Sending your answer…" className="absolute top-1/2 left-1/2 -translate-1/2 rounded-[3px] border border-line2 bg-raised px-3.5 py-1.5" />;
   if (waits.length < 2)
     return (
       <div {...frame} className="relative flex min-h-0 flex-col">

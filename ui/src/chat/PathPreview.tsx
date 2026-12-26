@@ -58,7 +58,7 @@ export function PathPreview({ path: key, device = null, look = 'thumb', hot = fa
   const name = key.split(/[\\/]/).at(-1) ?? key;
   const withFile = (run: (file: string) => void) => () => void fileOf(src).then((file) => file !== null && run(file));
   const menu = actions === undefined ? undefined : (at: { x: number; y: number }): void => withFile((file) => actions.menu(file, at, { image: true, preview: true }))();
-  const picture = useGroupedPicture({ src, name, ...(actions === undefined ? {} : { open: withFile(actions.open), show: withFile(actions.show), menu }) }, state === 'shown');
+  const picture = useGroupedPicture({ src, name, ...(actions === undefined ? {} : { open: withFile(actions.program), show: withFile(actions.show), menu }) }, state === 'shown');
   if (state === 'gone') return null;
   return (
     <span

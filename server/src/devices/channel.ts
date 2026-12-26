@@ -7,7 +7,7 @@ import { allows, needsOf } from '@harness/protocol/remote-access';
 import { callEach } from '../listeners.ts';
 import { linkStarted, type Devices } from './devices.ts';
 import { refusal, type RemoteSocket } from './gate.ts';
-import { limitedText } from './pairing.ts';
+import { limitedBytes, limitedText } from './pairing.ts';
 import { cookieValue, remoteCookie } from './remote.ts';
 import { notTrustedText } from './signed.ts';
 import type { Device } from './trust.ts';
@@ -25,16 +25,19 @@ export type Channel = {
 
 export type PeerWindow = { send(message: ClientMessage): void; close(): void };
 
+export type PeerFile = { status: number; body: Buffer | null };
+
 export type Channels = {
   open(device: string, name: string, viewer: string | null): Channel;
   window(device: string, name: string, viewer: string | null, on: { message(message: ServerMessage): void; end(error: string): void }): Promise<PeerWindow>;
+  file(device: string, route: string, limit: number): Promise<PeerFile>;
   closeAll(): void;
 };
 
 export type ChannelsOptions = {
   devices: Pick<Devices, 'trust' | 'signer' | 'link' | 'identity' | 'subscribe'>;
   log?: Log;
-  waits?: { open?: number; pong?: number; idle?: number; ping?: number; windowPing?: number };
+  waits?: { open?: number; pong?: number; idle?: number; ping?: number; windowPing?: number; file?: number };
 };
 
 const queueLimit = 200;
@@ -62,7 +65,7 @@ const closeText = (name: string, code: number): string => {
 
 export function openChannels(options: ChannelsOptions): Channels {
   const { devices } = options;
-  const waits = { open: 12_000, pong: 15_000, idle: 60_000, ping: 30_000, windowPing: 5_000, ...options.waits };
+  const waits = { open: 12_000, pong: 15_000, idle: 60_000, ping: 30_000, windowPing: 5_000, file: 120_000, ...options.waits };
   const cookies = new Map<string, string>();
   const open = new Set<{ check(): void; end(): void }>();
 
@@ -147,6 +150,26 @@ export function openChannels(options: ChannelsOptions): Channels {
     if (ws === 'refused') throw new Refused(`${device.name} refused the connection.`);
     cookies.set(key, secret);
     return ws;
+  }
+
+  async function fileOf(deviceId: string, route: string, limit: number): Promise<PeerFile> {
+    await linkStarted(devices);
+    const end = Date.now() + waits.open;
+    const left = (): number => Math.max(1, end - Date.now());
+    const device = targetOf(deviceId, null);
+    const key = cookieKey(device, null);
+    const ask = (secret: string): Promise<Response> => fetch(new URL(route, device.origin), { headers: { Cookie: `${remoteCookie}=${secret}` }, redirect: 'manual', signal: AbortSignal.timeout(waits.file) });
+    const kept = cookies.get(key);
+    let answer = kept === undefined ? null : await ask(kept);
+    if (answer === null || answer.status === 401) {
+      await answer?.body?.cancel();
+      const secret = await enter(device, nameForm('files'), null, left);
+      cookies.set(key, secret);
+      answer = await ask(secret);
+    }
+    if (answer.status === 200) return { status: 200, body: await limitedBytes(answer, limit) };
+    await answer.body?.cancel();
+    return { status: answer.status, body: null };
   }
 
   function openOne(deviceId: string, name: string, viewer: string | null): Channel {
@@ -374,6 +397,10 @@ export function openChannels(options: ChannelsOptions): Channels {
   return {
     open: openOne,
     window: openWindow,
+    file: (deviceId, route, limit) =>
+      fileOf(deviceId, route, limit).catch((fault: unknown) => {
+        throw new Error(fault instanceof Refused ? fault.message : silentText(devices.trust.get(deviceId)?.name ?? 'The other PC'));
+      }),
     closeAll() {
       unsubscribe();
       for (const held of [...open]) held.end();

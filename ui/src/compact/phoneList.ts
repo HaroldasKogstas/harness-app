@@ -106,10 +106,7 @@ export function phoneParts({ sessions, states, held, projectViews, view, marks, 
   const flat = (key: 'pinned' | 'archived', label: string, list: readonly ListedSession[]): PhonePart[] =>
     list.length === 0
       ? []
-      : [
-          { kind: 'title', key: `${key}:title`, text: label },
-          { kind: 'rows', key, label, place: key, path: null, head: null, rows: list.map((session) => rowOf(session, key === 'archived')), hidden: 0, less: false, fold: null },
-        ];
+      : [{ kind: 'rows', key, label, place: key, path: null, head: null, rows: list.map((session) => rowOf(session, key === 'archived')), hidden: 0, less: false, fold: null }];
   const pinned = listed.filter((session) => markOf(session).pinned && !markOf(session).archived).sort((a, b) => (markOf(a).position ?? Infinity) - (markOf(b).position ?? Infinity) || compare(a, b));
   const archived = listed.filter((session) => markOf(session).archived).sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
   const own = sections.rest.map(partOf);
@@ -150,11 +147,12 @@ export function doingNow(state: SessionState | undefined): DoingNow | null {
 
 const lastPart = (folder: string): string => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 
+export const originOf = (session: ListedSession, view: SidebarView): string | null => (flairOn(view, 'origin') && session.origin !== 'harness' ? originNames[session.origin] : null);
+
 export function factsOf(session: ListedSession, view: SidebarView, project: boolean): string[] {
   return [
     ...(project ? [session.project?.name ?? 'No Project'] : []),
     ...(flairOn(view, 'worktree') && session.worktree !== null ? [lastPart(session.worktree)] : []),
-    ...(flairOn(view, 'origin') && session.origin !== 'harness' ? [session.origin === 'app' ? 'Claude app' : originNames[session.origin]] : []),
     ...(flairOn(view, 'imported') && session.imported != null ? ['Imported'] : []),
     ...(flairOn(view, 'created') && session.created !== null ? [`created ${day(session.created)}`] : []),
   ];

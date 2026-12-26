@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { Icon, type IconName } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
 import { usePopup } from '../popups.ts';
-import { showsKind } from '../remote/access.ts';
+import { opensHere } from '../remote/access.ts';
 import { Wait } from '../Wait.tsx';
 import { notchesOf } from '../wheel.ts';
 import { fitScale, keepInView, nextScale, panBy, swipeStep, wheelStep, zoomStep, zoomTo, type PictureView, type Point, type Size } from './pictureZoom.ts';
@@ -243,8 +243,8 @@ function LargeView({ images, index, zoomSpeed }: { images: readonly PreviewImage
     if (press.current.pinch && viewOf(latest.current).scale < fit) showAt(fit, middle);
   };
 
-  const opens = showsKind('path-action') && images.some((item) => item.open !== undefined);
-  const shows = showsKind('path-action') && images.some((item) => item.show !== undefined);
+  const opens = opensHere() && images.some((item) => item.open !== undefined);
+  const shows = opensHere() && images.some((item) => item.show !== undefined);
   const button = (label: string, icon: IconName, run: (() => void) | undefined, look: { word?: string; turn?: boolean; title?: string } = {}): ReactNode => (
     <button type="button" aria-label={label} title={look.title ?? label} disabled={run === undefined} onClick={run}>
       <Icon name={icon} className={look.turn === true ? 'size-4 rotate-180' : 'size-4'} />

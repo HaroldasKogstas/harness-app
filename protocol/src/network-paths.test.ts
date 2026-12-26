@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ComputerName, homeOf, MappedDrive, ownPathOf, restIn, seenFrom, SharedFolder, sharedPathOf, withPlaces, type Networks } from './network-paths.ts';
+import { ComputerName, homeOf, MappedDrive, onDrive, ownPathOf, restIn, seenFrom, SharedFolder, sharedPathOf, withPlaces, type Networks } from './network-paths.ts';
 
 const desk = { computer: 'desk-pc', folders: [{ name: 'C', path: 'C:\\' }, { name: 'art', path: 'C:\\work\\art' }, { name: 'D', path: 'D:\\' }] };
 
@@ -78,6 +78,8 @@ test('a drive that is mapped to the address or to the full tailnet name of a pai
     expect(homeOf('Q:\\code\\demo', mapped(target)), target).toEqual({ device: null, path: 'Q:\\code\\demo' });
     expect(seenFrom(null, { device: 'desk', path: 'D:\\code\\demo' }, mapped(target)), target).toBe('\\\\desk-pc\\D\\code\\demo');
   }
+  expect(onDrive('\\\\desk-pc\\D\\code\\a.md', mapped('\\\\100.64.0.1\\D'))).toEqual({ path: 'Q:\\code\\a.md', target: '\\\\100.64.0.1\\D\\code\\a.md' });
+  expect(onDrive('\\\\desk-pc\\C\\a.md', mapped('\\\\100.64.0.1\\D'))).toBeNull();
   const two = mapped('\\\\100.64.0.1\\D');
   expect(homeOf('Q:\\code', { ...two, pcs: [...two.pcs, { device: 'other', network: { ...desk, computer: 'other-pc' }, names: ['100.64.0.1'] }] })).toEqual({ device: null, path: 'Q:\\code' });
 });

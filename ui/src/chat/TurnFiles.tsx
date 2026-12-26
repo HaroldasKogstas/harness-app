@@ -3,7 +3,7 @@ import type { ChatFile } from '@harness/protocol/chat';
 import { usePhone } from '../compact/mode.ts';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
-import { showsKind } from '../remote/access.ts';
+import { showsKind, useOpensHere } from '../remote/access.ts';
 import { ChatContext } from './context.ts';
 import { useGroupedPicture } from './PictureGroup.tsx';
 import type { Size } from './pictureZoom.ts';
@@ -53,7 +53,7 @@ function Preview({ sessionId, file, height, part }: { sessionId: string; file: C
   const natural = useSyncExternalStore(watchSizes, () => naturalSize(src));
   const [broken, setBroken] = useState<string | null>(null);
   const menu = (at: { x: number; y: number }): void => actions?.menu(file.path, at, { image: true, preview: true });
-  const picture = useGroupedPicture({ src, name: file.name, path: file.path, open: () => actions?.open(file.path), show: () => actions?.show(file.path), menu });
+  const picture = useGroupedPicture({ src, name: file.name, path: file.path, open: () => actions?.program(file.path), show: () => actions?.show(file.path), menu });
   const ref = useCallback(
     (element: HTMLButtonElement | null) => {
       picture.ref.current = element;
@@ -93,6 +93,7 @@ function sizeText(size: number | null): string {
 
 export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
   const { sessionId, files: actions } = useContext(ChatContext);
+  const opens = useOpensHere();
   const part = useKeyPart('Image preview', {
     'preview.bigger': (event) => {
       holdAt(event);
@@ -146,9 +147,9 @@ export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
                 </span>
               )}
               <span className="mr-auto flex-none font-mono text-xs text-faint">{file.exists ? sizeText(file.size) : 'Not found'}</span>
-              {file.exists && showsKind('path-action') && (
+              {file.exists && opens && (
                 <>
-                  <button type="button" onClick={() => actions?.open(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
+                  <button type="button" onClick={() => actions?.program(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
                     Open
                   </button>
                   <button type="button" onClick={() => actions?.show(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
@@ -156,7 +157,7 @@ export function TurnFiles({ files }: { files: readonly ChatFile[] }) {
                   </button>
                 </>
               )}
-              {file.exists && !showsKind('path-action') && (
+              {file.exists && !opens && (
                 <button type="button" onClick={() => actions?.save?.(file.path)} className="btn btn-secondary h-7 flex-none px-2.5">
                   Save
                 </button>

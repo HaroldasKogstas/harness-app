@@ -38,7 +38,7 @@ function Person({ region, name, person, first }: { region: RegionProps; name: st
   return (
     <button type="button" onClick={menu} className="flex min-h-11 w-full items-center gap-2.5 px-3 text-left active:bg-hover">
       {first && (
-        <AvatarPicture api={api} email={person.email} className="size-8 rounded-md">
+        <AvatarPicture api={api} email={person.email} className="size-8 rounded-[3px]">
           <Avatar name={person.name} size="size-8 text-sm" />
         </AvatarPicture>
       )}
@@ -113,7 +113,7 @@ export function Commit({ region, target }: { region: RegionProps; target: Target
         <Person region={region} name={null} person={details.author} first />
         {details.committer !== null && <Person region={region} name="Committed by" person={details.committer} first={false} />}
         <div className="flex flex-wrap items-center gap-x-1 border-b border-line pr-1 pb-1 pl-3 text-sm text-faint">
-          <api.CopyButton aria-label="Copy the commit ID" text={details.sha} className="flex h-11 items-center rounded-lg pr-2 font-mono text-muted active:bg-hover">
+          <api.CopyButton aria-label="Copy the commit ID" text={details.sha} className="flex h-11 items-center rounded-[3px] pr-2 font-mono text-muted active:bg-hover">
             <span className="flex items-center gap-1.5">
               {short(details.sha)}
               <Glyph name="copy" className="size-4" />
@@ -122,7 +122,7 @@ export function Commit({ region, target }: { region: RegionProps; target: Target
           <span className="flex-1" />
           {details.parents.length > 0 && <span>{details.parents.length === 1 ? 'Parent' : 'Parents'}</span>}
           {details.parents.map((parent) => (
-            <button key={parent.sha} type="button" title={parent.subject} onClick={() => showCommit(region, parent.sha)} className="h-11 rounded-lg px-2 font-mono text-acc2 active:bg-hover">
+            <button key={parent.sha} type="button" title={parent.subject} onClick={() => showCommit(region, parent.sha)} className="h-11 rounded-[3px] px-2 font-mono text-acc2 active:bg-hover">
               {short(parent.sha)}
             </button>
           ))}
@@ -148,7 +148,7 @@ export function Commit({ region, target }: { region: RegionProps; target: Target
               <>
                 <ListHead name={files.length === 1 ? 'Changed file' : 'Changed files'} count={files.length} />
                 {files.length > filterFrom && (
-                  <div className="px-3 pb-2">
+                  <div className="px-2 pb-2">
                     <label className="sheet-find">
                       <SidebarIcon name="search" className="text-faint" />
                       <input aria-label="Filter the files" placeholder="Filter the files" autoCapitalize="none" autoCorrect="off" enterKeyHint="search" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />

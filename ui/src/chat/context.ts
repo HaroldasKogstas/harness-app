@@ -10,7 +10,8 @@ export type FileActions = {
   previewHeight: number;
   pathPreviews?: boolean;
   resize(step: 'bigger' | 'smaller'): void;
-  open(path: string, line?: number): void;
+  open(path: string, line?: number, folder?: boolean): void;
+  program(path: string): void;
   show(path: string): void;
   save?(path: string): void;
   menu(path: string, at: { x: number; y: number }, kind: { image: boolean; preview: boolean; isFolder?: boolean; line?: number }): void;

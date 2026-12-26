@@ -137,7 +137,7 @@ export function Changes(region: RegionProps) {
       return (
         <ListHead name={sideNames[side]} count={item.count}>
           {side !== 'conflicted' && movable && (
-            <button type="button" data-testid={`phone-${side}-all`} onClick={() => everything(side)} className="h-11 flex-none rounded-lg px-3 text-sm font-semibold text-acc2 active:bg-hover">
+            <button type="button" data-testid={`phone-${side}-all`} onClick={() => everything(side)} className="h-11 flex-none rounded-[3px] px-3 text-sm font-semibold text-acc2 active:bg-hover">
               {`${side === 'unstaged' ? 'Stage' : 'Unstage'} ${filtering ? 'these' : 'all'}`}
             </button>
           )}
@@ -161,7 +161,7 @@ export function Changes(region: RegionProps) {
             <Glyph name="right" className="mx-3 size-4 text-faint" />
           ) : (
             <RowButton label={`${side === 'unstaged' ? 'Stage' : 'Unstage'} ${file.path}`} onClick={() => void moveFiles(region, side, [file])}>
-              <span className="grid size-7 place-items-center rounded-md border border-line2">
+              <span className="grid size-7 place-items-center rounded-[3px] border border-line2">
                 <Glyph name={side === 'unstaged' ? 'plus' : 'minus'} className="size-4" />
               </span>
             </RowButton>
@@ -174,7 +174,7 @@ export function Changes(region: RegionProps) {
     <div role="region" aria-label="Local Changes" data-testid="phone-changes" className={shown ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}>
       <Scroll area={area} keep={`changes:${repo}`} ready={status != null} label="Changed files">
         {total > filterFrom && (
-          <div className="px-3 pt-2">
+          <div className="px-2 pt-2">
             <label className="sheet-find">
               <SidebarIcon name="search" className="text-faint" />
               <input aria-label="Filter the files" placeholder="Filter the files" autoCapitalize="none" autoCorrect="off" enterKeyHint="search" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()} />

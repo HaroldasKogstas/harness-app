@@ -1,10 +1,10 @@
 import type { ClientMessage } from '@harness/protocol';
 import type { FormToFrame, FormToHost } from './formDraft.ts';
-import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState, type HostKeys, type RemoteTarget } from '@harness/protocol/remote-frame';
+import { frameOpenOf, HostMessage, hostKeyOf, type FrameMessage, type FrameState, type HostKeys, type PathAsk, type PathDone, type RemoteTarget } from '@harness/protocol/remote-frame';
 import { noMoves, type PathMove, type PathMoves } from '@harness/protocol/network-paths';
 import type { OwnValues } from '@harness/protocol/own-view';
 import { copied, remote, tellNetwork } from '../bridge.ts';
-import { hostBar, hostTakesBack, outerBar, type BarPart } from '../compact/frameBar.ts';
+import { hostBar, hostOpensFiles, hostTakesBack, outerBar, type BarPart } from '../compact/frameBar.ts';
 import { touchFirst } from '../compact/mode.ts';
 import { holdKeys, takeHeld } from '../typeAhead.ts';
 import { inputKinds, loadHeld } from './newPage.ts';
@@ -32,6 +32,7 @@ export type FrameLink = {
   sendView(values: OwnValues): void;
   onView(listener: (groups: readonly string[], values: unknown) => void): void;
   movePaths(text: string): Promise<PathMoves>;
+  openPath(ask: PathAsk): Promise<PathDone>;
   sendForm(message: FormToHost): void;
   onForm(listener: FormListener): void;
   onPlace(listener: (message: PlaceMessage) => void): void;
@@ -50,6 +51,8 @@ let held = false;
 let asked = false;
 
 const movesMs = 9000;
+
+const pathMs = 150_000;
 
 const pressMs = 500;
 
@@ -124,6 +127,8 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
   let hostMoves = false;
   let moveCount = 0;
   const moveWaits = new Map<number, (moves: PathMove[]) => void>();
+  let pathCount = 0;
+  const pathWaits = new Map<number, (done: PathDone) => void>();
   const send = (message: FrameMessage): void => {
     if (origin !== null) window.parent.postMessage(message, origin);
   };
@@ -155,6 +160,7 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
       keys = { combos: parsed.data.combos, inTerminal: parsed.data.inTerminal } as HostKeys;
       menus = parsed.data.menus === true;
       hostTakesBack.set(parsed.data.back === true);
+      hostOpensFiles.set(parsed.data.opens === true);
       if (titled !== null) send(titled);
     } else if (parsed.data.type === 'harness-host-view') viewListener?.(parsed.data.groups, parsed.data.values);
     else if (parsed.data.type === 'harness-host-place') {
@@ -168,7 +174,7 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
     else if (parsed.data.type === 'harness-host-moves') {
       hostMoves = true;
       moveWaits.get(parsed.data.id)?.(parsed.data.moves);
-    }
+    } else if (parsed.data.type === 'harness-host-path') pathWaits.get(parsed.data.id)?.({ error: parsed.data.error, note: parsed.data.note });
     else if (parsed.data.type === 'harness-host-status') {
       statusInHost = true;
       statusListener?.();
@@ -311,6 +317,19 @@ function startFrameLink(target: RemoteTarget): FrameLink | null {
         const timer = setTimeout(() => done([]), movesMs);
         moveWaits.set(id, done);
         send({ type: 'harness-remote-paths', id, text: text.slice(0, 200_000) });
+      });
+    },
+    openPath(ask) {
+      return new Promise((resolve) => {
+        const id = ++pathCount;
+        const done = (answer: PathDone): void => {
+          clearTimeout(timer);
+          pathWaits.delete(id);
+          resolve(answer);
+        };
+        const timer = setTimeout(() => done({ error: 'The Harness did not answer. Try again.' }), pathMs);
+        pathWaits.set(id, done);
+        send({ type: 'harness-remote-path', id, ...ask });
       });
     },
     sendForm: send,

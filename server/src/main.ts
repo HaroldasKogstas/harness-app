@@ -9,7 +9,7 @@ import { draftOwner, isShell } from '@harness/protocol/draft';
 import { ConfigError, defaultClaudeFolder, loadConfig, type HarnessConfig } from '@harness/protocol/config';
 import type { LimitHitEvent } from '@harness/protocol';
 import { createLog, keepRunning } from '@harness/protocol/log';
-import type { Networks } from '@harness/protocol/network-paths';
+import { onDrive, type Networks } from '@harness/protocol/network-paths';
 import { usageRunPrefix } from '@harness/protocol/pipe';
 import { readToken } from '@harness/protocol/pipe-client';
 import { raisePriority } from '@harness/protocol/priority';
@@ -70,6 +70,7 @@ import { createHistory } from './history/history.ts';
 import { openChannels } from './devices/channel.ts';
 import { openPeerLink, type PeerLink } from './devices/link/link.ts';
 import { createNetworkFiles, testReads, type NetworkPeer } from './devices/network-files.ts';
+import { createFileCopies } from './devices/file-copies.ts';
 import { openNetworks, readDrives, readDrivesFile, readNamesFile } from './devices/networks.ts';
 import { openSharedFolders, readSharesFile, systemShares } from './devices/shared-folders.ts';
 import { createPathAsks, createPathLooks } from './path-moves.ts';
@@ -615,7 +616,7 @@ const networkPeers = (): NetworkPeer[] =>
     const network = device.state === 'trusted' && device.kind === 'pc' ? peers.network(device.deviceId) : null;
     return network === null ? [] : [{ device: device.deviceId, name: device.name, network, origin: device.origin, online: peers.online(device.deviceId) }];
   });
-const networkFiles = createNetworkFiles({ own: sharedFolders.own, peers: networkPeers, ...(process.env.HARNESS_DATA_DIR === undefined ? {} : { proven: () => true, reads: testReads(() => networkPeers().map(({ network }) => network)) }) });
+const networkFiles = createNetworkFiles({ own: sharedFolders.own, peers: networkPeers, drive: (text) => onDrive(text, networks.all()), ...(process.env.HARNESS_DATA_DIR === undefined ? {} : { proven: () => true, reads: testReads(() => networks.all()) }) });
 const networks = openNetworks({ shares: sharedFolders, read: process.env.HARNESS_DATA_DIR === undefined ? readDrives : async () => readDrivesFile(path.join(config.dataDir, 'mapped-drives.json')), peers: networkPeers, onPeers: peers.subscribe, ...(process.env.HARNESS_DATA_DIR === undefined ? { tailnet: async () => (await devices.tailnet()).peers } : { tailnet: async () => readNamesFile(path.join(config.dataDir, 'tailnet-names.json')), proven: () => true }) });
 void networks.refresh();
 const seenNetworks = (sees: (device: string) => boolean): Networks => {
@@ -1082,6 +1083,7 @@ const server = await startEngineServer({
   channels,
   networkFiles,
   networks,
+  fileCopies: createFileCopies({ folder: path.join(os.tmpdir(), 'harness-opened'), file: channels.file }),
   pathLooks: ({ viewer, sees, allowed }) => createPathLooks({ networks: () => seenNetworks(sees), files: networkFiles, ask: (device, file) => (sees(device) ? askPath(device, viewer, file) : Promise.reject(new Error('This window does not see the other PC.'))), allowed }),
   phoneFiles,
   stashes: createStashes(sideStore.db, history),

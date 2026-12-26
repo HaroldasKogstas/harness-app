@@ -21,10 +21,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const page = (active: boolean, typesAhead = false, paths?: Parameters<typeof RemoteFrame>[0]['paths']) => (
+const page = (active: boolean, typesAhead = false, paths?: Parameters<typeof RemoteFrame>[0]['paths'], onPath?: Parameters<typeof RemoteFrame>[0]['onPath']) => (
   <>
     <input aria-label="Session name" />
-    <RemoteFrame frame="f1" target="t" kind="form" place={{}} device="travel-laptop" online active={active} keys={keys} hostView={hostView} ask={ask} onTitle={nothing} onStatus={nothing} onOpen={nothing} onFollow={nothing} onBack={nothing} onForward={nothing} onMenu={nothing} onShown={nothing} onClosed={nothing} onPressed={nothing} onPlaces={nothing} onClear={nothing} onEnded={nothing} typesAhead={typesAhead} {...(paths === undefined ? {} : { paths })} />
+    <RemoteFrame frame="f1" target="t" kind="form" place={{}} device="travel-laptop" online active={active} keys={keys} hostView={hostView} ask={ask} onTitle={nothing} onStatus={nothing} onOpen={nothing} onFollow={nothing} onBack={nothing} onForward={nothing} onMenu={nothing} onShown={nothing} onClosed={nothing} onPressed={nothing} onPlaces={nothing} onClear={nothing} onEnded={nothing} typesAhead={typesAhead} onPath={onPath} {...(paths === undefined ? {} : { paths })} />
   </>
 );
 
@@ -389,6 +389,27 @@ test('a Session that you pick while the frame still loads comes up in it, and an
   await act(async () => {});
   expect(older.places()).toEqual([]);
   expect(older.asks).toHaveBeenCalledTimes(2);
+});
+
+test('a file of the other PC opens on this PC only while its frame has the keyboard, and the frame gets the answer', async () => {
+  const onPath = vi.fn(async () => ({ error: null, note: 'made-up note' }));
+  vi.stubGlobal('ResizeObserver', class { observe = nothing; disconnect = nothing; });
+  render(<>{page(true, false, undefined, onPath)}<FramePlace frame="f1" /></>);
+  await act(async () => {});
+  const frame = screen.getByTestId('remote-frame') as HTMLIFrameElement;
+  const sent: Array<{ type: string }> = [];
+  vi.spyOn(frame.contentWindow as Window, 'postMessage').mockImplementation((message: unknown) => void sent.push(message as { type: string }));
+  const say = (data: object): Promise<void> => act(async () => void window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin, data })));
+  await say({ type: 'harness-remote-ready', draft: true });
+  expect(sent.find((message) => message.type === 'harness-host-keys')).toMatchObject({ opens: true });
+  const ask = { action: 'open', path: 'C:\\work\\list.md', line: null, session: 's1' };
+  act(() => screen.getByRole('textbox', { name: 'Session name' }).focus());
+  await say({ type: 'harness-remote-path', id: 1, ...ask });
+  expect(onPath).not.toHaveBeenCalled();
+  act(() => frame.focus());
+  await say({ type: 'harness-remote-path', id: 2, ...ask });
+  expect(onPath.mock.calls).toEqual([[ask]]);
+  expect(sent.filter((message) => message.type === 'harness-host-path')).toEqual([{ type: 'harness-host-path', id: 1, error: 'The file did not open. Click it again.' }, { type: 'harness-host-path', id: 2, error: null, note: 'made-up note' }]);
 });
 
 test('a paste in a frame gets the paths of this PC in their form for the other PC only while the frame has the keyboard, one ask at a time, and a file that the other PC cannot open shows here and not in the frame', async () => {

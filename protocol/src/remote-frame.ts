@@ -3,6 +3,7 @@ import type { ClientMessage } from './index.ts';
 import { keyOf, type Key, type KeyRow } from './keys.ts';
 import { isRemoteWindow, PeerSessionId, RemoteAt, RemoteFolder, RemoteForm, RemotePage, terminalWindow, type RemoteView } from './devices.ts';
 import { newSessionStateOf, StartChoices } from './launch.ts';
+import { PathAction } from './network-paths.ts';
 import { mainWindow, tabKind, terminalPageOf, type RemoteTabState, type Tab } from './tabs.ts';
 
 const KeyName = z.string().min(1).max(40);
@@ -49,6 +50,14 @@ export type FrameDraft = z.infer<typeof FrameDraft>;
 
 const FramePath = z.string().min(1).max(4000);
 
+const PathAsk = z.object({ action: PathAction, path: FramePath, line: z.number().int().min(1).nullable(), session: PeerSessionId.optional() });
+
+export type PathAsk = z.infer<typeof PathAsk>;
+
+const PathDone = z.object({ error: z.string().max(5000).nullable(), note: z.string().max(5000).optional() });
+
+export type PathDone = z.infer<typeof PathDone>;
+
 const FormOptions = z.object({ name: z.string().max(500), model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), permissionMode: z.string().max(40).nullable(), ...StartChoices.shape });
 
 export type FormOptions = z.infer<typeof FormOptions>;
@@ -79,6 +88,7 @@ export const FrameMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-remote-view'), values: ViewValues }),
   z.object({ type: z.literal('harness-remote-phone'), do: z.enum(['ready', 'shown', 'lead', 'tabs']) }),
   z.object({ type: z.literal('harness-remote-paths'), id: z.number().int().min(1), text: z.string().min(1).max(200_000) }),
+  z.object({ type: z.literal('harness-remote-path'), id: z.number().int().min(1), ...PathAsk.shape }),
   z.object({ type: z.literal('harness-remote-depth'), depth: z.number().int().min(0).max(1000) }),
 ]);
 
@@ -87,7 +97,7 @@ export type FrameMessage = z.infer<typeof FrameMessage>;
 const FoundText = z.object({ query: z.string().max(1000), at: RemoteAt.optional().catch(undefined) });
 
 export const HostMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200), menus: z.boolean().optional().catch(undefined), back: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-keys'), combos: z.array(KeyName).max(200), inTerminal: z.array(KeyName).max(200), menus: z.boolean().optional().catch(undefined), back: z.boolean().optional().catch(undefined), opens: z.boolean().optional().catch(undefined) }),
   z.object({ type: z.literal('harness-host-place'), n: z.number().int(), session: PeerSessionId.optional(), at: RemoteAt.optional().catch(undefined), folder: RemoteFolder.optional().catch(undefined), find: FoundText.optional().catch(undefined) }),
   z.object({ type: z.literal('harness-host-ahead'), session: PeerSessionId }),
   z.object({ type: z.literal('harness-remote-focus') }),
@@ -103,6 +113,7 @@ export const HostMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harness-host-view'), groups: z.array(z.string().max(40)).max(100), values: ViewValues }),
   z.object({ type: z.literal('harness-host-network'), there: z.boolean() }),
   z.object({ type: z.literal('harness-host-phone'), tabs: z.number().int().min(0), lead: z.enum(['back', 'list', 'none']), list: z.boolean().optional().catch(undefined) }),
+  z.object({ type: z.literal('harness-host-path'), id: z.number().int().min(1), ...PathDone.shape }),
   z.object({ type: z.literal('harness-host-moves'), id: z.number().int().min(0), moves: z.array(z.object({ index: z.number().int().min(0), path: FramePath, to: FramePath })).max(100) }),
 ]);
 

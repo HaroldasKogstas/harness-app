@@ -36,7 +36,7 @@ const turn: ChatTurn = {
 const shownIn = (view: HTMLElement): HTMLElement => view.querySelector('img:not([aria-hidden])') as HTMLElement;
 
 function renderTurn(zoomIn = vi.fn()) {
-  const files: FileActions = { previewHeight: 400, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  const files: FileActions = { previewHeight: 400, resize: vi.fn(), open: vi.fn(), program: vi.fn(), show: vi.fn(), menu: vi.fn() };
   render(
     <KeyMap rows={keyMap} runCommand={() => {}} handlers={{ 'zoom.in': zoomIn }}>
       <ChatContext value={{ output: async () => null, openSession: () => {}, load: () => {}, focus: null, view: 'normal', page: () => {}, sessionId: 's1', files }}>
@@ -92,7 +92,7 @@ test('a click on a preview shows the image at full size with Open and Show in Ex
   expect(shownIn(view).getAttribute('src')).toBe('/chat-file?session=s1&path=C%3A%5Cwork%5Cout%5Cb.png&v=5');
   fireEvent.click(within(view).getByRole('button', { name: 'Open' }));
   fireEvent.click(within(view).getByRole('button', { name: 'Show in Explorer' }));
-  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\out\\b.png']]);
+  expect(vi.mocked(files.program).mock.calls).toEqual([['C:\\work\\out\\b.png']]);
   expect(vi.mocked(files.show).mock.calls).toEqual([['C:\\work\\out\\b.png']]);
 
   act(() => {
@@ -117,7 +117,7 @@ test('a click on an image link opens the full view of the Harness with the pictu
 });
 
 test('a path in a code span or bare text is a file link: a click or a double-click opens it once, Enter opens it, the menu key opens the menu, a folder has its kind, and a missing path stays plain code', () => {
-  const files: FileActions = { previewHeight: 400, resize: vi.fn(), open: vi.fn(), show: vi.fn(), menu: vi.fn() };
+  const files: FileActions = { previewHeight: 400, resize: vi.fn(), open: vi.fn(), program: vi.fn(), show: vi.fn(), menu: vi.fn() };
   const named: ChatTurn = {
     ...turn,
     reply: 'Saved as `D:\\shots\\wiki.png`, beside `.playwright-mcp`, see `src/a.ts:42`, and `gone.png`. Also D:\\shots\\wiki.png.',
@@ -154,7 +154,7 @@ test('a path in a code span or bare text is a file link: a click or a double-cli
   fireEvent.doubleClick(code);
   expect(fireEvent.mouseDown(code, { detail: 2 })).toBe(false);
   fireEvent.click(folder, { detail: 0 });
-  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\src\\a.ts', 42], ['C:\\work\\.playwright-mcp', undefined]]);
+  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\src\\a.ts', 42, undefined], ['C:\\work\\.playwright-mcp', undefined, true]]);
 
   fireEvent.keyDown(folder, { key: 'F10', code: 'F10', shiftKey: true });
   fireEvent.contextMenu(code, { clientX: 30, clientY: 40 });
@@ -183,7 +183,7 @@ test('a file link in a reply that is no image opens by the Open rule on a click 
   fireEvent.click(within(reply).getByRole('link', { name: 'the notes' }));
   fireEvent.contextMenu(within(reply).getByRole('link', { name: 'the notes' }), { clientX: 30, clientY: 40 });
 
-  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\notes.exe', undefined]]);
+  expect(vi.mocked(files.open).mock.calls).toEqual([['C:\\work\\notes.exe', undefined, undefined]]);
   expect(vi.mocked(files.menu).mock.calls).toEqual([['C:\\work\\notes.exe', { x: 30, y: 40 }, { image: false, preview: false }]]);
   expect(screen.getByTestId('file-link-missing').textContent).toBe('a lost one');
   expect(within(reply).queryByRole('link', { name: 'a lost one' })).toBeNull();

@@ -11,7 +11,6 @@
 [data-phone] .sheet-content :is(.field, .select) {
   min-height: var(--phone-hit);
   padding-inline: 12px;
-  border-radius: 8px;
   font-size: var(--t-md);
 }
 
@@ -86,6 +85,7 @@
 
 [data-phone] .git-dock {
   anchor-name: --git-dock;
+  background: var(--glass);
 }
 
 [data-phone] [data-testid='page-notices'][data-page='git.main'] {

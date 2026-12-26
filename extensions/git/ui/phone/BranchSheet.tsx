@@ -62,7 +62,7 @@ export function BranchSheet({ region, onClose }: { region: RegionProps; onClose(
       />
       <div className="sheet-line" />
       {refs === undefined && <api.Wait text="Reading the branches…" className="px-4 py-3" />}
-      {refs !== undefined && locals.length + remotes.length === 0 && <p className="sheet-heading">No branch fits this text.</p>}
+      {refs !== undefined && locals.length + remotes.length === 0 && <p className="sheet-empty">No branch fits this text.</p>}
       {locals.slice(0, shownMost).map((branch) => (
         <api.SheetRow
           key={branch.name}
@@ -77,7 +77,7 @@ export function BranchSheet({ region, onClose }: { region: RegionProps; onClose(
       {remotes.slice(0, Math.max(0, shownMost - locals.length)).map((branch) => (
         <api.SheetRow key={branch.name} icon={<SidebarIcon name="remote" />} label={branch.name} onSelect={() => take(`refs/remotes/${branch.name}`, 'remote')} />
       ))}
-      {more > 0 && <p className="sheet-heading">{`${more} more: type a part of the name.`}</p>}
+      {more > 0 && <p className="sheet-empty">{`${more} more: type a part of the name.`}</p>}
     </api.Sheet>
   );
 }

@@ -7,7 +7,7 @@ import type { BrowserCommand } from 'vitest/node';
 
 const reduceMotion: BrowserCommand<[reduce: boolean]> = async (context, reduce) => {
   if (context.provider.name !== 'playwright') throw new Error('reduceMotion needs the Playwright provider.');
-  await context.page.emulateMedia({ reducedMotion: reduce ? 'reduce' : null });
+  await context.page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
 };
 
 const frameReady: BrowserCommand<[]> = async (context) => {

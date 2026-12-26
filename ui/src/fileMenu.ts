@@ -27,7 +27,7 @@ export function relativePath(target: string, folder: string | null): string | nu
   return [...from.slice(same).map(() => '..'), ...to.slice(same)].join('\\') || '.';
 }
 
-export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: string | null = null): MenuItem[][] {
+export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: string | null = null, opens = home === null): MenuItem[][] {
   const relative = relativePath(target.path, target.folder);
   const name = partsOf(target.path).at(-1) ?? target.path;
   const far = home !== null || isNetworkPath(target.path);
@@ -62,7 +62,8 @@ export function fileMenuGroups(target: FileMenuTarget, run: FileMenuRun, home: s
     },
   ];
   const save: MenuItem[] = target.sessionId === null || target.isFolder === true ? [] : [{ id: 'file.save', label: 'Save file', run: () => run.saveFile(target.sessionId ?? '', target.path) }];
-  if (home !== null) return [target.preview ? image : save, context, [{ id: 'file.home', label: `Opens only on ${home}`, off: `The file is on ${home}. Only ${home} can open it in a program.`, run: () => null }]];
+  const top = target.preview ? image : home === null ? [] : save;
+  if (home !== null && !opens) return [top, context, [{ id: 'file.home', label: `Opens only on ${home}`, off: `The file is on ${home}. Only ${home} can open it in a program.`, run: () => null }]];
   const show: MenuItem[] = [{ id: 'file.explorer', label: 'Show in Explorer', run: () => run.show(target.path) }];
-  return target.preview ? [image, context, open, show] : [context, open, show];
+  return [top, context, open, show].filter((group) => group.length > 0);
 }

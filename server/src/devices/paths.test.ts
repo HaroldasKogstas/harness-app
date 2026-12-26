@@ -6,7 +6,7 @@ import { createPathRule, innerForm, inside, networkUrl, pathForm, pathsOf, paths
 
 let tmp: string;
 
-const paths = (part: Partial<MessagePaths>): MessagePaths => ({ read: [], place: [], repos: [], urls: [], inner: [], ...part });
+const paths = (part: Partial<MessagePaths>): MessagePaths => ({ read: [], named: [], place: [], repos: [], urls: [], inner: [], ...part });
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-paths-'));
@@ -64,6 +64,7 @@ test('the home folder and a drive root never count as a Project folder', async (
 
 test('the path table names the path fields of the messages, the Extension actions, the watches, and the routes', () => {
   expect(pathsOf({ type: 'path-kind', id: 1, path: 'C:\\x' })).toEqual(paths({ read: ['C:\\x'] }));
+  expect(pathsOf({ type: 'attach-mention', sessionId: 's1', path: 'C:\\x' })).toEqual(paths({ named: ['C:\\x'] }));
   expect(pathsOf({ type: 'mentions', sessionId: 's1', folder: null })).toEqual(paths({}));
   const call = (tool: string, input: unknown) => pathsOf({ type: 'agent-call', id: 1, tool, input, caller: { sessionId: 's1', name: null, device: 'desk-pc', mode: 'default', fromTool: false } });
   expect(call('new_session', { prompt: 'x', folder: 'demo-game' })).toEqual(paths({}));
@@ -89,7 +90,7 @@ test('the path table names the path fields of the messages, the Extension action
   expect(top('submoduleRun', { step: 'move', path: 'lib', to: '../lib' })).toEqual(['lib', '../lib']);
   expect(top('saveFile', { rev: 'HEAD', to: 'C:\\x' })).toEqual(['']);
   expect(pathsOf({ type: 'tab-page-state', tab: 't1', state: { folder: 'C:\\a', worktreeFolder: null, extraFolders: ['C:\\b'] } }).place).toEqual(['C:\\a', 'C:\\b']);
-  expect(pathsOfUrl('/path-preview?path=C%3A%5Cx.png')).toEqual(paths({ read: ['C:\\x.png'] }));
+  expect(pathsOfUrl('/path-preview?path=C%3A%5Cx.png')).toEqual(paths({ named: ['C:\\x.png'] }));
   expect(pathsOfUrl('/git-blob?folder=C%3A%5Cwork&file=a.png')).toEqual(paths({ repos: ['C:\\work'], inner: ['a.png'] }));
   expect(pathsOfUrl('/assets/index.js')).toEqual(paths({}));
 });
@@ -100,18 +101,28 @@ test('a remote window shows a picture of its own PC through its network path, a 
     peer: (text: string) => (text.startsWith('\\\\travel-laptop\\') ? { device: 'laptop-id' } : text.startsWith('\\\\third-pc\\') ? { device: 'third-id' } : null),
     there: (device: string, file: string) => (file.startsWith('C:\\') ? `\\\\${device === 'laptop-id' ? 'travel-laptop' : 'third-pc'}\\C\\${file.slice(3)}` : null),
   };
-  const read = (file: string, viewer: string | null, route = '/path-preview') => previewPaths(`${route}?path=${encodeURIComponent(file)}`, network, viewer).read;
+  const read = (file: string, viewer: string | null, route = '/path-preview') => previewPaths(`${route}?path=${encodeURIComponent(file)}`, network, viewer).named;
   expect(read('\\\\travel-laptop\\C\\shot.png', 'laptop-id')).toEqual([]);
   expect(read('\\\\travel-laptop\\C\\shot.png', null)).toEqual(['\\\\travel-laptop\\C\\shot.png']);
   expect(read('\\\\third-pc\\C\\shot.png', 'laptop-id')).toEqual(['\\\\third-pc\\C\\shot.png']);
   expect(read('\\\\nas\\C\\shot.png', 'laptop-id')).toEqual(['\\\\nas\\C\\shot.png']);
   expect(read('\\\\desk-pc\\C\\work\\shot.png', 'laptop-id')).toEqual(['C:\\work\\shot.png']);
   expect(read('\\\\travel-laptop\\C\\shot.png', 'laptop-id', '/chat-file')).toEqual(['\\\\travel-laptop\\C\\shot.png']);
-  expect(previewPaths('/path-preview?path=%5C%5Ctravel-laptop%5CC%5Ca.png&path=C%3A%5Csecret.png', network, 'laptop-id').read).toEqual(['C:\\secret.png']);
-  const there = (device: string, file: string) => previewPaths(`/path-preview?${new URLSearchParams({ path: file, device }).toString()}`, network, 'laptop-id').read;
+  expect(previewPaths('/path-preview?path=%5C%5Ctravel-laptop%5CC%5Ca.png&path=C%3A%5Csecret.png', network, 'laptop-id').named).toEqual(['C:\\secret.png']);
+  const there = (device: string, file: string) => previewPaths(`/path-preview?${new URLSearchParams({ path: file, device }).toString()}`, network, 'laptop-id').named;
   expect(there('laptop-id', 'C:\\shot.png')).toEqual([]);
   expect(there('third-id', 'C:\\shot.png')).toEqual(['\\\\third-pc\\C\\shot.png']);
   expect(there('laptop-id', 'E:\\shot.png')).toEqual(['']);
+});
+
+test('with Control, a file that a Session names is readable from anywhere on the PC, but never from a place with keys, also not through a link', async () => {
+  const { project, data, claude, temp, outside, rule } = places();
+  const home = path.join(tmp, 'home');
+  fs.symlinkSync(data, path.join(outside, 'to-data'), 'junction');
+  const open = [path.join(outside, 'secret.txt'), path.join(project, 'link', 'secret.txt'), path.join(home, 'Desktop', 'plan.md'), path.join(path.dirname(temp), 'shot.png'), path.join(claude, 'projects', 'demo', 'memory', 'list.md'), path.join(claude, 'CLAUDE.md')];
+  const closed = [path.join(data, 'device-key'), path.join(outside, 'to-data', 'device-key'), path.join(claude, '.credentials.json'), path.join(claude, 'settings.json'), path.join(home, '.npmrc'), path.join(home, '.ssh', 'id_ed25519'), path.join(home, 'AppData', 'Local', 'notes.txt'), path.join(project, '.git', 'config'), '\\\\100.64.0.2\\x.md'];
+  for (const file of open) expect([file, await rule.check(paths({ named: [file] }), true), await rule.check(paths({ named: [file] }), false)]).toEqual([file, true, false]);
+  for (const file of closed) expect([file, await rule.check(paths({ named: [file] }), true)]).toEqual([file, false]);
 });
 
 test('a network path from a remote window reaches no file system call, and control widens only the place of a new Session', async () => {
@@ -121,6 +132,7 @@ test('a network path from a remote window reaches no file system call, and contr
   const rule = createPathRule({ dataDir: data, claudeFolder: claude, folders: () => [project], temp, home: path.join(tmp, 'home'), links, repoTop: async (folder) => (calls.push(folder), null) });
   for (const text of ['\\\\100.64.0.2\\x', '//100.64.0.2/x', '\\\\?\\UNC\\100.64.0.2\\x']) {
     expect(await rule.check(paths({ read: [text] }), true)).toBe(false);
+    expect(await rule.check(paths({ named: [text] }), true)).toBe(false);
     expect(await rule.check(paths({ place: [text] }), true)).toBe(false);
     expect(await rule.check(paths({ repos: [text] }), true)).toBe(false);
   }

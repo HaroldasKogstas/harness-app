@@ -116,10 +116,10 @@ function ProjectList({ opener, onClose, ...props }: ProjectFilterProps & { opene
         <FindField label="Find a Project" hint="Find a Project" text={text} onText={setText} field={field} />
       </div>
       <div className="flex flex-none gap-1.5">
-        <button type="button" className="btn btn-secondary h-7 flex-1 px-2" onClick={() => choose(true)}>
+        <button type="button" disabled={rows.length === 0} className="btn btn-secondary h-7 flex-1 px-2" onClick={() => choose(true)}>
           {names[0]}
         </button>
-        <button type="button" className="btn btn-secondary h-7 flex-1 px-2" onClick={() => choose(false)}>
+        <button type="button" disabled={rows.length === 0} className="btn btn-secondary h-7 flex-1 px-2" onClick={() => choose(false)}>
           {names[1]}
         </button>
       </div>
@@ -151,10 +151,10 @@ function ProjectSheet({ onClose, ...props }: ProjectFilterProps & { onClose(): v
       onClose={onClose}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={() => choose(false)}>
+          <button type="button" disabled={rows.length === 0} className="btn btn-secondary" onClick={() => choose(false)}>
             {names[1]}
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => choose(true)}>
+          <button type="button" disabled={rows.length === 0} className="btn btn-secondary" onClick={() => choose(true)}>
             {names[0]}
           </button>
         </>
@@ -165,7 +165,7 @@ function ProjectSheet({ onClose, ...props }: ProjectFilterProps & { onClose(): v
           <FindField label="Find a Project" hint="Find a Project" text={text} onText={setText} />
         </label>
       </div>
-      {rows.length === 0 && <p className="sheet-heading">No match</p>}
+      {rows.length === 0 && <p className="sheet-empty">No match</p>}
       {rows.map(({ project, spans }) => (
         <SheetRow key={project.path} label={<Marked text={project.name} spans={spans} />} value={<span className="flex items-center gap-1.5">{badges(project.path)}{project.sessions}</span>} checked={on(project.path)} stay onSelect={() => toggle(project.path)} />
       ))}

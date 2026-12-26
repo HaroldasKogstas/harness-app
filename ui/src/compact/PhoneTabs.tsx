@@ -42,7 +42,7 @@ export function PhoneTabs({ state, labelOf, stateOf, onActivate, onClose, onMenu
                   {marks.from}
                   <span className="truncate">{label.name}</span>
                 </span>
-                {label.project !== null && <span className="truncate text-sm text-faint">{label.project}</span>}
+                {label.project !== null && <span className="phone-tab-project">{label.project}</span>}
               </span>
               <span className="flex flex-none items-center gap-1.5">{marks.icons}</span>
             </button>

@@ -9,7 +9,7 @@ import remarkGfm from 'remark-gfm';
 import { usePhone } from '../compact/mode.ts';
 import { Icon } from '../icons.tsx';
 import { useKeyPart } from '../keys.tsx';
-import { showsKind } from '../remote/access.ts';
+import { opensHere } from '../remote/access.ts';
 import { ChatContext, useSessionLink } from './context.ts';
 import { useOpenPicture } from './PictureGroup.tsx';
 import { imageFile } from './rowMenu.ts';
@@ -207,10 +207,10 @@ function FileLink({ target, children }: { target: ChatLinkTarget; children: Comp
     );
   }
   const open = (at: { x: number; y: number }): void => {
-    if (!showsKind('path-action') && (target.folder === true || isNetworkPath(target.path)) && !image) return menu(at);
-    if (sessionId === undefined || !image) return files.open(target.path, target.line);
+    if (!opensHere() && (target.folder === true || isNetworkPath(target.path)) && !image) return menu(at);
+    if (sessionId === undefined || !image) return files.open(target.path, target.line, target.folder);
     const name = target.path.split(/[\\/]/).at(-1) ?? target.path;
-    openPicture({ src: isNetworkPath(target.path) ? previewUrl(target.path) : chatFileUrl(sessionId, target.path), name, path: target.path, open: () => files.open(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) });
+    openPicture({ src: isNetworkPath(target.path) ? previewUrl(target.path) : chatFileUrl(sessionId, target.path), name, path: target.path, open: () => files.program(target.path), show: () => files.show(target.path), menu: (at) => files.menu(target.path, at, { image: true, preview: true }) });
   };
   return (
     <a

@@ -35,6 +35,6 @@ export function ThumbButton({ picture, src, name, height, menu, className = 'bor
 export function GroupedThumb({ src, name, height, path }: { src: string; name: string; height: number; path?: string }) {
   const { files } = useContext(ChatContext);
   const menu = files === undefined || path === undefined ? undefined : (at: { x: number; y: number }): void => files.menu(path, at, { image: true, preview: true });
-  const picture = useGroupedPicture({ src, name, ...(path === undefined ? {} : { path }), ...(files === undefined || path === undefined ? {} : { open: () => files.open(path), show: () => files.show(path), menu }) });
+  const picture = useGroupedPicture({ src, name, ...(path === undefined ? {} : { path }), ...(files === undefined || path === undefined ? {} : { open: () => files.program(path), show: () => files.show(path), menu }) });
   return <ThumbButton picture={picture} src={src} name={name} height={height} menu={menu} />;
 }

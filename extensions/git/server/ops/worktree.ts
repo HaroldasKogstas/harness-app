@@ -157,7 +157,7 @@ export function createWorktree(git: GitServer): WorktreePart {
         if (links.length > 0 && !force && (await changesOf(row.path)).length > 0) throw new Error(`${row.path} has changed files now. Look at them, then remove it again.`);
         const forced = force ? (row.locked != null ? ['--force', '--force'] : ['--force']) : [];
         const remove = async () => {
-          const result = await run(repo, 'worktreeRemove', ['worktree', 'remove', ...forced, row.path], rows, row.path);
+          const result = await run(repo, 'worktreeRemove', ['-c', 'core.longpaths=true', 'worktree', 'remove', ...forced, row.path], rows, row.path);
           return { ...result, gone: result.operation.state === 'done' || (await list(repo).then((after) => !after.some((item) => idOf(item.path) === idOf(row.path)), () => false)) };
         };
         const answer = await withoutLinks(links, remove, ({ gone }) => gone);

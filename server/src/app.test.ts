@@ -14,6 +14,7 @@ import { openDevices, type Devices } from './devices/devices.ts';
 import type { FileChange } from '@harness/protocol/diffs';
 import { loadIdentity } from './devices/identity.ts';
 import { createDeviceMessages } from './devices/messages.ts';
+import type { FileCopies } from './devices/file-copies.ts';
 import { createNetworkFiles } from './devices/network-files.ts';
 import { createSigner } from './devices/signed.ts';
 import { fakeTailscale } from './devices/tailscale.ts';
@@ -1273,6 +1274,7 @@ describe('engine server', () => {
       peers: () => [{ device: 'laptop-id', name: 'travel-laptop', network: { computer: 'travel-laptop', folders: [{ name: 'C', path: 'C:\\' }] }, origin: 'https://travel-laptop.demo-net.ts.net', online: true }],
       reads: {
         stat: async (file) => (reads.push(file), { size: 12, mtimeMs: 1, file: file === there, folder: file !== there }),
+        open: async (file) => (reads.push(file), { size: 12, mtimeMs: 1, file: true, folder: false }),
         read: async (file) => (reads.push(file), Buffer.from('from afar')),
         real: async (file) => file,
       },
@@ -3621,7 +3623,7 @@ describe('a remote window through the device listener', () => {
     }
   });
 
-  test('a remote window reads and probes only the files of the Projects of this PC', async () => {
+  test('a remote window with no Control reads and probes only the files of the Projects of this PC', async () => {
     const devices = await linkedDevices();
     try {
       const project = path.join(tmp, 'work', 'demo');
@@ -3633,6 +3635,7 @@ describe('a remote window through the device listener', () => {
       const port = devices.port() ?? 0;
       const viewer = loadIdentity(path.join(tmp, 'viewer'), () => {});
       devices.trust.pair({ deviceId: viewer.deviceId, name: 'travel-laptop', kind: 'pc', icon: 'laptop', publicKey: viewer.publicKey, origin: 'https://travel-laptop.demo-net.ts.net:47811' }, Date.now());
+      devices.trust.setShares(viewer.deviceId, { control: false });
       const signer = createSigner({ identity: viewer, trust: { trusted: () => null } });
       const { ticket } = (await (await signer.signedFetch({ deviceId: devices.identity().deviceId, origin: devices.origin() }, 'POST', '/device/ticket', { window: 'main', hostOrigin: null })).json()) as { ticket: string };
       const entered = await fetch(`http://127.0.0.1:${port}/device/enter?ticket=${ticket}&next=%2F`, { redirect: 'manual' });
@@ -4197,9 +4200,57 @@ describe('attacks on the device door', () => {
     return { work, outside, sessionId };
   }
 
-  test('the path rule: a media route gives a remote window no file outside the known folders', async () => {
-    const { work, outside, sessionId } = pathFixture();
+  test('a file of another PC opens through a shared folder of that PC, else as a read-only copy of a file that its Session names, and Explorer shows only a shared folder', async () => {
+    const laptop = { id: '' };
+    const kept = async (file: string) => {
+      if (!file.includes('shared')) throw Object.assign(new Error('made up'), { code: 'EPERM' });
+      return { size: 4, mtimeMs: 1, file: true, folder: false };
+    };
+    const networkFiles = createNetworkFiles({
+      own: () => null,
+      peers: () => [{ device: laptop.id, name: 'travel-laptop', network: { computer: 'travel-laptop', folders: [{ name: 'C', path: 'C:\\' }] }, origin: 'https://travel-laptop.demo-net.ts.net', online: true }],
+      reads: { stat: kept, open: kept, read: async () => Buffer.from('far'), real: async (file) => file },
+    });
+    const copied: string[] = [];
+    const fileCopies: FileCopies = { get: async ({ name }, session, file) => (copied.push(`${name} ${session} ${file}`), file.endsWith('.key') ? { error: 'made-up refusal' } : { path: 'C:\\temp\\harness-opened\\ab12\\list.md' }) };
+    const remote = await remoteWindow({}, { networkFiles, fileCopies });
+    laptop.id = remote.viewer.deviceId;
+    const local = openSocket(remote.engine.port, good(remote.engine.port));
+    opened.unshift(async () => void local.socket.terminate());
+    await local.next('snapshot');
+    asked.length = 0;
+    const run = async (id: number, file: string, more: Record<string, unknown> = {}): Promise<unknown> => {
+      local.socket.send(JSON.stringify({ type: 'path-action', id, action: 'open', path: file, line: null, device: laptop.id, ...more }));
+      const answer = () => local.messages.find((message) => message.type === 'session-action-result' && message.id === id);
+      await expect.poll(answer).toBeDefined();
+      return answer();
+    };
+    const apart = 'travel-laptop does not share this folder with this PC';
+    expect(await run(1, 'C:\\shared\\plan.md', { session: 's1' })).toEqual({ type: 'session-action-result', id: 1, error: null });
+    expect(await run(2, 'C:\\private\\list.md', { session: 's1', action: 'open-in-editor' })).toEqual({ type: 'session-action-result', id: 2, error: null, note: `${apart}, so this is a read-only copy.` });
+    expect(await run(3, 'C:\\private\\a.key', { session: 's1' })).toMatchObject({ error: 'made-up refusal' });
+    expect(await run(4, 'C:\\private\\list.md', { session: 's1', action: 'show-in-explorer' })).toMatchObject({ error: `${apart}, or it does not answer.` });
+    expect(await run(5, 'C:\\private\\list.md')).toMatchObject({ error: `${apart}, or it does not answer.` });
+    expect(await run(6, '\\\\made-up-host.invalid\\C\\shared\\x.md')).toMatchObject({ error: expect.stringContaining('does not open here') });
+    expect(await run(7, 'C:\\shared\\plan.md', { device: 'dddddddd-0000-4000-8000-000000000004' })).toMatchObject({ error: expect.stringContaining('does not open here') });
+    expect(asked).toEqual(['shared open file \\\\travel-laptop\\C\\shared\\plan.md', 'shared open-in-editor file C:\\temp\\harness-opened\\ab12\\list.md']);
+    expect(copied).toEqual(['travel-laptop s1 C:\\private\\list.md', 'travel-laptop s1 C:\\private\\a.key']);
+  });
+
+  test('the path rule: with Control, a media route gives a remote window a file that a Session names, from anywhere but a place with keys', async () => {
+    const { outside, sessionId } = pathFixture();
+    fs.writeFileSync(path.join(tmp, 'data', 'key.png'), 'made-up key');
     const remote = await remoteWindow();
+    const get = async (route: string) => (await fetch(`http://127.0.0.1:${remote.port}${route}`, { headers: { cookie: remote.cookie } })).status;
+    expect(await get(`/path-preview?path=${encodeURIComponent(path.join(outside, 'secret.png'))}`)).toBe(200);
+    expect(await get(`/chat-file?session=${sessionId}&path=${encodeURIComponent(path.join(outside, 'secret.png'))}`)).toBe(200);
+    expect(await get(`/path-preview?path=${encodeURIComponent(path.join(tmp, 'data', 'key.png'))}`)).toBe(403);
+    expect(await get(`/chat-file?session=${sessionId}&path=${encodeURIComponent(path.join(tmp, 'data', 'key.png'))}`)).toBe(403);
+  });
+
+  test('the path rule: with no Control, a media route gives a remote window no file outside the known folders', async () => {
+    const { work, outside, sessionId } = pathFixture();
+    const remote = await remoteWindow({ control: false, terminal: false });
     const get = async (route: string) => (await fetch(`http://127.0.0.1:${remote.port}${route}`, { headers: { cookie: remote.cookie } })).status;
     expect(await get(`/path-preview?path=${encodeURIComponent(path.join(work, 'shot.png'))}`)).toBe(200);
     expect(await get(`/chat-file?session=${sessionId}&path=${encodeURIComponent(path.join(work, 'shot.png'))}`)).toBe(200);
@@ -4210,7 +4261,7 @@ describe('attacks on the device door', () => {
     expect.soft(await get(`/path-preview?path=${encodeURIComponent(`${path.join(work, '..', 'outside', 'secret.png')}`)}`), 'path-preview with parent folders').toBe(403);
   });
 
-  test('the path rule: a message with a path outside the known folders gets remote-refused, also with control, but control opens the folder of a new Session', async () => {
+  test('the path rule: a message with a path outside the known folders gets remote-refused, also with control, but control opens the folder of a new Session and attaches a file with no keys', async () => {
     const { outside, sessionId } = pathFixture();
     const remote = await remoteWindow();
     const answerOf = async (message: Record<string, unknown>, answer: string): Promise<string> => {
@@ -4224,10 +4275,11 @@ describe('attacks on the device door', () => {
       [{ type: 'mentions', sessionId: null, folder: outside }, 'mentions'],
       [{ type: 'command-definition', id: 12, name: 'review', sessionId: null, folder: outside }, 'command-definition'],
       [{ type: 'project-settings-load', project: outside }, 'project-settings'],
-      [{ type: 'attach-mention', sessionId, path: path.join(outside, 'secret.png') }, 'draft'],
+      [{ type: 'attach-mention', sessionId, path: path.join(tmp, 'data', 'device-key') }, 'draft'],
       [{ type: 'ext-call', call: 13, extension: 'git', action: 'openRepo', input: { path: outside, activate: true } }, 'ext-result'],
     ];
     for (const [message, answer] of cases) expect.soft(await answerOf(message, answer), String(message.type)).toBe('remote-refused');
+    expect(await answerOf({ type: 'attach-mention', sessionId, path: path.join(outside, 'secret.png') }, 'draft')).toBe('draft');
     expect(await answerOf({ type: 'folder-facts', folder: outside }, 'folder-facts')).toBe('folder-facts');
     expect(await answerOf({ type: 'folder-facts', folder: path.join(outside, '.ssh') }, 'folder-facts')).toBe('remote-refused');
   });

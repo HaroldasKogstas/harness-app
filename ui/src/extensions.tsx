@@ -57,7 +57,7 @@ import { checkedUpdate, DeviceFilter, DeviceLines, usePeerCall, usePeerData, use
 import { ConnectionLost } from './devices/channel.ts';
 import type { PeerData } from './devices/peerData.ts';
 import { parsePeerKey } from './devices/sidebar.ts';
-import { isRefusal, showsAction, showsExtension, showsKind } from './remote/access.ts';
+import { isRefusal, showsAction, showsExtension, showsKind, useOpensHere } from './remote/access.ts';
 import { ownView } from './remote/ownView.ts';
 import { appendLeaf, barAt, barColumns, columnOf as columnPathOf, isSplit, leavesOf, placeLeaf, removeLeaf, resizePair, setBar, setSize, sideOf, tidy, widthCount, type RailDrop, type RailNode, type RailSide, type RailSplit } from '@harness/protocol/rail-tree';
 
@@ -421,6 +421,7 @@ export async function loadExtensions(
             openPath: options.openPath,
             showInExplorer: options.showInExplorer,
             opensPaths: () => showsKind('path-action'),
+            useOpensFiles: useOpensHere,
             canCall: (action) => showsAction(entry.name, action),
             useSearchBox,
             useSpellCheck: () => use(SpellCheck),

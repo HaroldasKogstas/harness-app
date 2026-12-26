@@ -26,7 +26,7 @@ function OperationItem({ api, operation, now, open, onToggle }: { api: GitUi; op
         <div className="flex flex-col gap-2.5 px-3 pb-3">
           {hint !== '' && <p className="text-md text-text">{hint}</p>}
           {operation.state === 'running' && !operation.survives && <p className="text-sm text-faint">{serverOnly}</p>}
-          <pre className="overflow-x-hidden rounded-lg border border-line bg-well px-3 py-2 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted select-text">
+          <pre className="overflow-x-hidden rounded-[3px] border border-line bg-well px-3 py-2 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted select-text">
             {operation.command}
             {operation.output.trim() !== '' && <span className="mt-2 block border-t border-line pt-2 text-text">{operation.output.slice(-shownOutput)}</span>}
           </pre>

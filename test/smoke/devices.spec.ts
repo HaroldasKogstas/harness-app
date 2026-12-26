@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import NodeSocket from 'ws';
 import { expect, test, type Frame, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import type { ServerMessage } from '@harness/protocol';
+import { compileHelper } from '@harness/protocol/builds';
 import { loadConfig } from '@harness/protocol/config';
 import { restart } from '../../tools/restart.ts';
 import { sendToServer, snapshotOf } from '../helpers/client.ts';
@@ -19,6 +21,7 @@ const shots = path.join(repo, 'test-results', 'devices');
 const buildA = '0a000000-0000-4000-8000-000000000001';
 const menuA = '0a000000-0000-4000-8000-000000000002';
 const toolsA = '0a000000-0000-4000-8000-000000000003';
+const filesA = '0a000000-0000-4000-8000-000000000004';
 const notesB = '0b000000-0000-4000-8000-000000000001';
 
 const onePixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -29,11 +32,12 @@ async function shot(harness: HarnessWindow, name: string): Promise<void> {
   fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(png, 'base64'));
 }
 
-function writeSession(instance: TestInstance, sessionId: string, folder: string, texts: string[], time: string): void {
+function writeSession(instance: TestInstance, sessionId: string, folder: string, texts: string[], time: string, reply?: string): void {
   const project = path.join(instance.claudeDir, 'projects', folder.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(project, { recursive: true });
   const lines = texts.map((text, index) => ({ type: 'user', uuid: `${sessionId}-p${index}`, parentUuid: index === 0 ? null : `${sessionId}-p${index - 1}`, sessionId, entrypoint: 'cli', cwd: folder, timestamp: time, message: { role: 'user', content: text }, origin: { kind: 'human' } }));
-  fs.writeFileSync(path.join(project, `${sessionId}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  const answer = { type: 'assistant', uuid: `${sessionId}-r`, parentUuid: `${sessionId}-p${texts.length - 1}`, sessionId, entrypoint: 'cli', cwd: folder, timestamp: time, message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' } };
+  fs.writeFileSync(path.join(project, `${sessionId}.jsonl`), [...lines, ...(reply === undefined ? [] : [answer])].map((line) => `${JSON.stringify(line)}\n`).join(''));
 }
 
 function helloRun(): RunRecord[] {
@@ -141,6 +145,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
   const b = await createTestInstance({ settings: { devices: { name: 'travel-laptop' }, panelZoom: { sidebar: 90, rail: 90, main: 100 } } });
   const windows: HarnessWindow[] = [];
   const sentSettings: string[] = [];
+  const apart = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-apart-'));
   try {
     const game = path.join(path.dirname(a.dataDir), 'demo-game');
     const outside = path.join(path.dirname(a.dataDir), 'outside');
@@ -407,7 +412,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       fs.rmSync(path.join(b.dataDir, 'dialog-stub.json'));
     });
 
-    await test.step('5: in a remote Tab, a picture inside a Project shows, @ lists the files of the Project, and B answers a question card of A and stops the turn', async () => {
+    await test.step('5: in a remote Tab, a picture shows, also one outside the Projects, @ lists the files of the Project, and B answers a question card of A and stops the turn', async () => {
       writeRun(a, askingRun());
       await peerRow(pageB, idA, menuA).click();
       const frame = frameIn(pageB);
@@ -417,7 +422,7 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect(frame.getByTestId('phone-bar')).toHaveCount(0);
       await narrowFrame(pageB, '');
       await expect(frame.getByRole('button', { name: 'Open shot.png' })).toBeVisible({ timeout: 15000 });
-      await expect(frame.getByRole('button', { name: 'Open secret.png' })).toHaveCount(0);
+      await expect(frame.getByRole('button', { name: 'Open secret.png' })).toBeVisible({ timeout: 15000 });
       const box = frame.getByRole('textbox', { name: 'Prompt' });
       await box.pressSequentially('@shot');
       await expect(frame.getByRole('listbox', { name: 'Files and folders' })).toContainText('shot.png', { timeout: 15000 });
@@ -436,6 +441,47 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
       await expect.poll(() => fs.readFileSync(path.join(a.claudeDir, 'fake-engine-input.jsonl'), 'utf8').includes('"subtype":"interrupt"'), { timeout: 15000 }).toBe(true);
       await expect(stop).toHaveCount(0, { timeout: 20000 });
       writeRun(a, helloRun());
+    });
+
+    await test.step('files: in a remote Tab, a file outside the Projects of A shows its text, Open in Rider opens it on B through the drive of A, a file in no shared folder opens as a read-only copy, and a file in a place with keys stays closed', async () => {
+      const stubDir = path.join(b.dataDir, 'stub-rider');
+      const opened = path.join(stubDir, 'args.txt');
+      fs.mkdirSync(stubDir);
+      fs.writeFileSync(path.join(stubDir, 'stub.cs'), 'class Stub { static void Main(string[] args) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "args.txt"), string.Join("\\n", args)); } }');
+      compileHelper(path.join(stubDir, 'stub.cs'), path.join(stubDir, 'rider64.exe'));
+      await sendToServer(b, { type: 'settings-change', key: 'riderPath', value: path.join(stubDir, 'rider64.exe') });
+      const [list, plan, keys] = [path.join(outside, 'list.md'), path.join(apart, 'plan.md'), path.join(a.claudeDir, 'keys.json')];
+      for (const file of [list, plan, keys]) fs.writeFileSync(file, `Made-up text of ${path.basename(file)}\n`);
+      writeSession(a, filesA, game, ['Name the files'], '2026-09-02T10:00:00.000Z', `See \`${list}\`, \`${plan}\`, and \`${keys}\`.`);
+      await peerRow(pageB, idA, filesA).click();
+      const frame = frameIn(pageB);
+      const link = (file: string): Locator => frame.getByTestId('reply').getByRole('link', { name: file });
+      await link(list).click({ timeout: 20000 });
+      const view = frame.getByRole('dialog', { name: 'list.md' });
+      await expect(view).toContainText('Made-up text of list.md', { timeout: 15000 });
+      await expect(view.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
+      await shot(windowB, '5-file-b');
+      await pageB.keyboard.press('Escape');
+      await expect(view).toHaveCount(0);
+      const inRider = async (file: string): Promise<string> => {
+        fs.rmSync(opened, { force: true });
+        await link(file).click({ button: 'right' });
+        await expect(frame.getByRole('menuitem')).toHaveText(['Save file', 'Attach as context', 'Copy▸', 'Open in▸', 'Show in Explorer']);
+        await frame.getByRole('menuitem', { name: 'Open in' }).hover();
+        await frame.getByRole('menuitem', { name: 'Rider' }).click();
+        await expect.poll(() => fs.existsSync(opened) && fs.readFileSync(opened, 'utf8') !== '', { timeout: 15000 }).toBe(true);
+        return fs.readFileSync(opened, 'utf8');
+      };
+      expect(await inRider(list)).toBe('Q:\\outside\\list.md');
+      const copy = await inRider(plan);
+      expect(copy).toMatch(/\\harness-opened\\[0-9a-f]{16}\\plan\.md$/);
+      expect([fs.readFileSync(copy, 'utf8'), fs.statSync(copy).mode & 0o200]).toEqual(['Made-up text of plan.md\n', 0]);
+      await expect(frame.getByText('desk-pc does not share this folder with this PC, so this is a read-only copy.')).toBeVisible();
+      await shot(windowB, '5-file-copy-b');
+      await link(keys).click();
+      await expect(frame.getByRole('dialog', { name: 'keys.json' })).toContainText('desk-pc keeps this file closed for other Devices', { timeout: 15000 });
+      await shot(windowB, '5-file-closed-b');
+      await pageB.keyboard.press('Escape');
     });
 
     await test.step('6: the Open button of the Device card shows the whole UI of A in a Tab of B, and the Git page of A opens alone with the icon of A', async () => {
@@ -730,5 +776,6 @@ test('two PCs pair over 127.0.0.1 and see and control the Sessions of each other
     for (const harness of windows.reverse()) await harness.close();
     b.dispose();
     a.dispose();
+    fs.rmSync(apart, { recursive: true, force: true });
   }
 });

@@ -70,7 +70,7 @@ const peer = (change: Partial<NetworkPeer> = {}): NetworkPeer => ({ device: 'lap
 const facts = { size: 3, mtimeMs: 1, file: true, folder: false };
 
 function files(peers: NetworkPeer[], own: PcNetwork | null = desk) {
-  const reads = { stat: vi.fn(async () => facts), read: vi.fn(async () => Buffer.from('abc')), real: vi.fn(async (file: string) => file) } satisfies FileReads;
+  const reads = { stat: vi.fn(async () => facts), open: vi.fn(async () => facts), read: vi.fn(async () => Buffer.from('abc')), real: vi.fn(async (file: string) => file) } satisfies FileReads;
   return { reads, files: createNetworkFiles({ own: () => own, peers: () => peers, reads }) };
 }
 
@@ -90,7 +90,7 @@ test('a read goes only to a shared folder of a paired PC that is on, and never t
   for (const text of ['\\\\evil\\C\\a.png', '\\\\travel-laptop.evil.example\\C\\a.png', '\\\\100.64.0.9\\C\\a.png', '\\\\travel-laptop\\C$\\a.png', '\\\\travel-laptop\\D\\a.png', '\\\\travel-laptop\\C\\..\\..\\evil\\a.png', '\\\\?\\UNC\\travel-laptop\\C\\a.png', '\\\\localhost\\C\\a.png', '//travel-laptop/C/a.png', '\\\\travel-laptop@80\\C\\a.png']) {
     expect(found.peer(text), text).toBeNull();
     expect(await found.stat(text), text).toBeNull();
-    expect(await found.real(text), text).toBeNull();
+    expect(await found.open(text), text).toBeNull();
     expect(await found.read(text), text).toBeNull();
   }
   expect(reads.stat).toHaveBeenCalledTimes(calls);
@@ -98,6 +98,27 @@ test('a read goes only to a shared folder of a paired PC that is on, and never t
   expect(await off.files.stat('\\\\travel-laptop\\C\\a.png')).toBeNull();
   expect(off.files.peer('\\\\travel-laptop\\C\\a.png')?.device).toBe('laptop-id');
   expect(off.reads.stat).not.toHaveBeenCalled();
+});
+
+test('a file on a drive of this PC goes through the drive, because a first sign-in by name can take 5 seconds; a drive that is not connected gives way to its own address, and a refused sign-in or a missing file gets no second sign-in', async () => {
+  const shared = '\\\\travel-laptop\\C\\work\\a.md';
+  const [onLetter, onAddress] = ['T:\\work\\a.md', '\\\\100.64.0.2\\C\\work\\a.md'];
+  const openWith = async (faults: Record<string, string>) => {
+    const asked: string[] = [];
+    const answer = async (file: string) => {
+      asked.push(file);
+      const code = faults[file];
+      if (code !== undefined) throw Object.assign(new Error(code), { code });
+      return facts;
+    };
+    const found = createNetworkFiles({ own: () => desk, peers: () => [peer()], drive: (text) => (text === shared ? { path: onLetter, target: onAddress } : null), reads: { stat: answer, open: answer, read: async () => Buffer.from('abc'), real: async (file) => file } });
+    return { path: (await found.open(shared))?.path ?? null, asked };
+  };
+  expect(await openWith({})).toEqual({ path: onLetter, asked: [onLetter] });
+  expect(await openWith({ [onLetter]: 'ENOENT' })).toEqual({ path: null, asked: [onLetter, 'T:\\'] });
+  expect(await openWith({ [onLetter]: 'ENOENT', 'T:\\': 'ENOENT' })).toEqual({ path: onAddress, asked: [onLetter, 'T:\\', onAddress] });
+  expect(await openWith({ [onLetter]: 'UNKNOWN' })).toEqual({ path: null, asked: [onLetter] });
+  expect(await openWith({ [onLetter]: 'ENOENT', 'T:\\': 'UNKNOWN' })).toEqual({ path: null, asked: [onLetter, 'T:\\'] });
 });
 
 test('a paired PC cannot take the name of another computer: its name is the first part of its tailnet address, it is not the name of this PC, and only one PC has it', () => {

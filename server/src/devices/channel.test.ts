@@ -23,7 +23,7 @@ function setup(remote?: { viewer: string; via: string | null }, older = false, o
     error: () => null,
     release: () => void (released += 1),
   };
-  const channels: Channels = { open: (device, name, viewer) => (opened.push([device, name, viewer]), channel), window: () => Promise.reject(new Error('no window')), closeAll: () => {} };
+  const channels: Channels = { open: (device, name, viewer) => (opened.push([device, name, viewer]), channel), window: () => Promise.reject(new Error('no window')), file: () => Promise.reject(new Error('no file')), closeAll: () => {} };
   const socket = remote === undefined ? undefined : ({ windowId: '', via: remote.via, view: () => ({ viewer: remote.viewer }), homeName: () => 'desk-pc', shares: () => sharesFor('phone', {}, own) } as unknown as RemoteSocket);
   const peers = openWindowPeers({ channels, window: remote === undefined ? 'main' : `remote:${remote.viewer}:window`, remote: socket, nameOf: () => 'travel-laptop', older: () => older, sees: () => sees, send: (message) => void sent.push(message) });
   const send = (message: unknown) => peers.handle({ type: 'peer-send', device: laptop, message });
